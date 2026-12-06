@@ -1,0 +1,3220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DataMate 3D project map</title>
+  <!-- Three.js UMD pinned to r128 as specified -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --bg-canvas: #090d16;
+      --surface: #1e293b;
+      --surface-elevated: #283548;
+      --surface-hover: #334155;
+      --border: #475569;
+      --border-subtle: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #38bdf8;
+      --primary-hover: #0284c7;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.15);
+      --warning: #f59e0b;
+      --warning-bg: rgba(245, 158, 11, 0.15);
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.15);
+
+      /* Legend status colors */
+      --status-completed: #3b82f6;
+      --status-built: #22c55e;
+      --status-progress: #f59e0b;
+      --status-notstarted: #64748b;
+      --status-swarm: #a855f7;
+
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+      --panel-width: 440px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --bg-canvas: #e2e8f0;
+        --surface: #ffffff;
+        --surface-elevated: #f1f5f9;
+        --surface-hover: #e2e8f0;
+        --border: #cbd5e1;
+        --border-subtle: #e2e8f0;
+        --text: #0f172a;
+        --text-muted: #475569;
+        --text-dim: #94a3b8;
+        --primary: #0284c7;
+        --primary-hover: #0369a1;
+        --danger: #dc2626;
+        --danger-bg: rgba(220, 38, 38, 0.1);
+        --warning: #d97706;
+        --warning-bg: rgba(217, 119, 6, 0.1);
+        --success: #16a34a;
+        --success-bg: rgba(22, 163, 74, 0.1);
+
+        --status-completed: #2563eb;
+        --status-built: #16a34a;
+        --status-progress: #d97706;
+        --status-notstarted: #64748b;
+        --status-swarm: #7c3aed;
+
+        --shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+      }
+    }
+
+    /* Manual theme overrides */
+    [data-theme="dark"] {
+      --bg: #0f172a;
+      --bg-canvas: #090d16;
+      --surface: #1e293b;
+      --surface-elevated: #283548;
+      --surface-hover: #334155;
+      --border: #475569;
+      --border-subtle: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #38bdf8;
+      --primary-hover: #0284c7;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.15);
+      --warning: #f59e0b;
+      --warning-bg: rgba(245, 158, 11, 0.15);
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.15);
+      --status-completed: #3b82f6;
+      --status-built: #22c55e;
+      --status-progress: #f59e0b;
+      --status-notstarted: #64748b;
+      --status-swarm: #a855f7;
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    }
+
+    [data-theme="light"] {
+      --bg: #f8fafc;
+      --bg-canvas: #e2e8f0;
+      --surface: #ffffff;
+      --surface-elevated: #f1f5f9;
+      --surface-hover: #e2e8f0;
+      --border: #cbd5e1;
+      --border-subtle: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-dim: #94a3b8;
+      --primary: #0284c7;
+      --primary-hover: #0369a1;
+      --danger: #dc2626;
+      --danger-bg: rgba(220, 38, 38, 0.1);
+      --warning: #d97706;
+      --warning-bg: rgba(217, 119, 6, 0.1);
+      --success: #16a34a;
+      --success-bg: rgba(22, 163, 74, 0.1);
+      --status-completed: #2563eb;
+      --status-built: #16a34a;
+      --status-progress: #d97706;
+      --status-notstarted: #64748b;
+      --status-swarm: #7c3aed;
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      line-height: 1.5;
+    }
+
+    /* Top application bar */
+    .app-header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .brand-title {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.02em;
+    }
+
+    .brand-subtitle {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .mode-nav {
+      display: flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .mode-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 6px 14px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      font-family: inherit;
+    }
+
+    .mode-btn:hover {
+      color: var(--text);
+    }
+
+    .mode-btn.active {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+      font-weight: 600;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      background: var(--surface-elevated);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: inherit;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--text-muted);
+    }
+
+    .btn-xs {
+      padding: 2px 6px;
+      font-size: 0.72rem;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
+    /* Summary & statistics bar */
+    .stats-strip {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 0.8125rem;
+    }
+
+    .stats-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .metric-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .metric-label {
+      color: var(--text-muted);
+    }
+
+    .metric-value {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .reconciled-notice-pill {
+      background: var(--success-bg);
+      border: 1px solid var(--success);
+      color: var(--success);
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    .progress-bar-container {
+      width: 110px;
+      height: 8px;
+      background: var(--surface-hover);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+      display: inline-block;
+      vertical-align: middle;
+      margin-left: 6px;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: var(--status-built);
+      width: 0%;
+      transition: width 0.3s ease;
+    }
+
+    /* Legend */
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .legend-title {
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-right: -4px;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    .swatch-completed { background: var(--status-completed); }
+    .swatch-built { background: var(--status-built); }
+    .swatch-progress { background: var(--status-progress); }
+    .swatch-notstarted { background: var(--status-notstarted); }
+    .swatch-swarm { background: var(--status-swarm); }
+
+    /* Main view container */
+    .main-stage {
+      flex: 1;
+      position: relative;
+      display: flex;
+      overflow: hidden;
+      min-height: 540px;
+    }
+
+    .view-panel {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: none;
+      overflow: auto;
+    }
+
+    .view-panel.active {
+      display: flex;
+    }
+
+    /* 3D View */
+    #view-3d {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+
+    #three-canvas-container {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+
+    #three-canvas-container:active {
+      cursor: grabbing;
+    }
+
+    .canvas-overlay-controls {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      backdrop-filter: blur(8px);
+      max-width: 360px;
+      font-size: 0.8125rem;
+    }
+
+    [data-theme="light"] .canvas-overlay-controls {
+      background: rgba(255, 255, 255, 0.92);
+    }
+
+    .overlay-title {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .overlay-hint {
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      line-height: 1.4;
+    }
+
+    .camera-btn-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 4px;
+    }
+
+    .overlay-btn {
+      padding: 4px 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 4px;
+      font-size: 0.72rem;
+      cursor: pointer;
+      text-align: center;
+      font-family: inherit;
+      white-space: nowrap;
+    }
+
+    .overlay-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--primary);
+    }
+
+    /* 3D Side Details Panel */
+    .details-sidebar {
+      position: absolute;
+      top: 0;
+      right: -460px;
+      width: var(--panel-width);
+      height: 100%;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      z-index: 20;
+      transition: right 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .details-sidebar.open {
+      right: 0;
+    }
+
+    .sidebar-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface-elevated);
+    }
+
+    .sidebar-title-group {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sidebar-title {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .sidebar-subtitle {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .sidebar-close-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 4px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.75rem;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+
+    .sidebar-close-btn:hover {
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+
+    .sidebar-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .sidebar-meta-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8125rem;
+    }
+
+    .meta-label {
+      color: var(--text-muted);
+    }
+
+    .meta-value {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .item-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.8125rem;
+    }
+
+    .item-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .item-card-title {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .status-badge {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-weight: 600;
+      display: inline-block;
+      white-space: nowrap;
+    }
+
+    .badge-completed {
+      background: rgba(59, 130, 246, 0.15);
+      color: var(--status-completed);
+      border: 1px solid var(--status-completed);
+    }
+
+    .badge-built {
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--status-built);
+      border: 1px solid var(--status-built);
+    }
+
+    .badge-progress {
+      background: rgba(245, 158, 11, 0.15);
+      color: var(--status-progress);
+      border: 1px solid var(--status-progress);
+    }
+
+    .badge-notstarted {
+      background: rgba(100, 116, 139, 0.15);
+      color: var(--status-notstarted);
+      border: 1px solid var(--status-notstarted);
+    }
+
+    .badge-swarm {
+      background: rgba(168, 85, 247, 0.15);
+      color: var(--status-swarm);
+      border: 1px solid var(--status-swarm);
+    }
+
+    .item-timestamps {
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-top: 2px;
+    }
+
+    .item-notes {
+      color: var(--text);
+      font-size: 0.75rem;
+      background: var(--surface-elevated);
+      padding: 6px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .item-test-result {
+      color: var(--text);
+      font-size: 0.75rem;
+      background: var(--success-bg);
+      padding: 6px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--status-built);
+    }
+
+    /* Timeline View */
+    #view-timeline {
+      padding: 24px;
+      flex-direction: column;
+      gap: 16px;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+    }
+
+    .timeline-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .timeline-title {
+      font-size: 1.125rem;
+      font-weight: 700;
+    }
+
+    .timeline-notice {
+      color: var(--text-muted);
+      font-size: 0.8125rem;
+    }
+
+    .timeline-board {
+      display: flex;
+      gap: 16px;
+      overflow-x: auto;
+      padding-bottom: 20px;
+      flex: 1;
+      align-items: flex-start;
+    }
+
+    .timeline-column {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      min-width: 300px;
+      max-width: 330px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 210px);
+    }
+
+    .timeline-column-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-elevated);
+      border-top-left-radius: 8px;
+      border-top-right-radius: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+
+    .timeline-column-title {
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: var(--text);
+    }
+
+    .timeline-column-count {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .timeline-column-body {
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Tracker View */
+    #view-tracker {
+      padding: 20px;
+      flex-direction: column;
+      gap: 14px;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+    }
+
+    .tracker-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      padding: 10px 16px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .input-control {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 0.8125rem;
+      font-family: inherit;
+    }
+
+    .input-control:focus {
+      outline: 2px solid var(--primary);
+      border-color: var(--primary);
+    }
+
+    .table-container {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: auto;
+      flex: 1;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.8125rem;
+    }
+
+    .data-table th {
+      background: var(--surface-elevated);
+      color: var(--text-muted);
+      font-weight: 600;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      position: sticky;
+      top: 0;
+      z-index: 5;
+    }
+
+    .data-table td {
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--text);
+      vertical-align: middle;
+    }
+
+    .data-table tr:hover {
+      background: var(--surface-hover);
+    }
+
+    .table-cell-room {
+      font-weight: 600;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .table-cell-name {
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .table-input {
+      width: 100%;
+      min-width: 110px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 0.8125rem;
+      font-family: inherit;
+    }
+
+    .table-input:focus {
+      outline: 2px solid var(--primary);
+    }
+
+    .table-datetime-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 220px;
+    }
+
+    .table-datetime-input {
+      flex: 1;
+      min-width: 155px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 6px;
+      border-radius: 4px;
+      font-size: 0.78rem;
+      font-family: inherit;
+    }
+
+    .table-select {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 0.8125rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .table-select:focus {
+      outline: 2px solid var(--primary);
+    }
+
+    /* Validation Toast / Alert Banner */
+    .validation-toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      padding: 12px 18px;
+      border-radius: 8px;
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.875rem;
+      max-width: 440px;
+      animation: slideUp 0.2s ease;
+    }
+
+    .validation-toast.show {
+      display: flex;
+    }
+
+    .toast-error {
+      border-left: 4px solid var(--danger);
+      background: var(--danger-bg);
+    }
+
+    .toast-success {
+      border-left: 4px solid var(--success);
+      background: var(--success-bg);
+    }
+
+    .toast-info {
+      border-left: 4px solid var(--primary);
+      background: var(--surface-elevated);
+    }
+
+    .toast-text {
+      flex: 1;
+      color: var(--text);
+    }
+
+    .toast-close {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 0.8rem;
+      font-family: inherit;
+    }
+
+    .toast-close:hover {
+      color: var(--text);
+    }
+
+    @keyframes slideUp {
+      from { transform: translateY(20px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    @media (max-width: 1366px) {
+      .app-header { padding: 8px 16px; }
+      .stats-strip { padding: 6px 16px; }
+      #view-timeline, #view-tracker { padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Application Header -->
+  <header class="app-header">
+    <div class="brand-group">
+      <span class="brand-title">DataMate 3D project map</span>
+      <span class="brand-subtitle">Timeline and status tracking</span>
+    </div>
+
+    <!-- Mode Switcher -->
+    <nav class="mode-nav" aria-label="Mode switcher">
+      <button class="mode-btn active" data-mode="3d" id="btn-mode-3d">3D view</button>
+      <button class="mode-btn" data-mode="timeline" id="btn-mode-timeline">Timeline view</button>
+      <button class="mode-btn" data-mode="tracker" id="btn-mode-tracker">Tracker view</button>
+    </nav>
+
+    <!-- Header Actions -->
+    <div class="header-actions">
+      <button class="btn" id="btn-theme-toggle" title="Toggle color scheme">System theme</button>
+      <button class="btn" id="btn-export-json" title="Download backup JSON">Export JSON</button>
+      <button class="btn" id="btn-import-trigger" title="Load backup JSON">Import JSON</button>
+      <input type="file" id="file-import-input" accept=".json" style="display: none;">
+      <button class="btn" id="btn-reset-data" title="Revert to project seed data">Reset data</button>
+    </div>
+  </header>
+
+  <!-- Summary Statistics & Legend Strip -->
+  <section class="stats-strip" aria-label="Project statistics and legend">
+    <div class="stats-metrics">
+      <div class="metric-pill">
+        <span class="metric-label">Castle built:</span>
+        <span class="metric-value" id="stat-castle-completion">8 of 41 planned agents</span>
+        <div class="progress-bar-container">
+          <div class="progress-bar-fill" id="stat-progress-fill"></div>
+        </div>
+        <span class="metric-value" id="stat-castle-pct">19.5%</span>
+      </div>
+
+      <div class="reconciled-notice-pill" id="stat-reconciled-pill">
+        Master plan fully reconciled: 41 agents registered (33 room + 8 domain)
+      </div>
+
+      <div class="metric-pill">
+        <span class="metric-label">Keep:</span>
+        <span class="metric-value" id="stat-mcp-status">Built and tested</span>
+      </div>
+
+      <div class="metric-pill">
+        <span class="metric-label">Existing swarm:</span>
+        <span class="metric-value" id="stat-swarm-count">9 agents, outside castle count</span>
+      </div>
+    </div>
+
+    <!-- UI Legend -->
+    <div class="legend-bar">
+      <span class="legend-title">Legend:</span>
+      <div class="legend-item">
+        <span class="legend-swatch swatch-completed"></span>
+        <span>Completed</span>
+      </div>
+      <div class="legend-item">
+        <span class="legend-swatch swatch-built"></span>
+        <span>Built and tested</span>
+      </div>
+      <div class="legend-item">
+        <span class="legend-swatch swatch-progress"></span>
+        <span>In progress</span>
+      </div>
+      <div class="legend-item">
+        <span class="legend-swatch swatch-notstarted"></span>
+        <span>Not started</span>
+      </div>
+      <div class="legend-item">
+        <span class="legend-swatch swatch-swarm"></span>
+        <span>Existing swarm</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main View Stage -->
+  <main class="main-stage">
+
+    <!-- 1. 3D View Mode -->
+    <div class="view-panel active" id="view-3d">
+      <div id="three-canvas-container"></div>
+
+      <!-- Canvas interactive control guidance & camera presets -->
+      <div class="canvas-overlay-controls">
+        <div class="overlay-title">Castle 3D navigation (41 Agents)</div>
+        <div class="overlay-hint">
+          Drag left mouse button to rotate. Scroll mouse wheel to zoom. Click any building, keep, pavilion, or agent cube to inspect details.
+        </div>
+        <div class="camera-btn-grid">
+          <button class="overlay-btn" id="btn-cam-overview">Overview</button>
+          <button class="overlay-btn" id="btn-cam-top">Top view</button>
+          <button class="overlay-btn" id="btn-cam-keep">Keep</button>
+          <button class="overlay-btn" id="btn-cam-r1">Room 1 Ingestion</button>
+          <button class="overlay-btn" id="btn-cam-r2">Room 2 Processing</button>
+          <button class="overlay-btn" id="btn-cam-r3">Room 3 Analysis</button>
+          <button class="overlay-btn" id="btn-cam-r4">Room 4 Output</button>
+          <button class="overlay-btn" id="btn-cam-r5">Room 5 Memory</button>
+          <button class="overlay-btn" id="btn-cam-r6">Room 6 Evolution</button>
+          <button class="overlay-btn" id="btn-cam-r7">Room 7 Communication</button>
+          <button class="overlay-btn" id="btn-cam-domain">Domain pavilion</button>
+          <button class="overlay-btn" id="btn-cam-swarm">Swarm</button>
+        </div>
+      </div>
+
+      <!-- Slide-out Room & Agent Details Sidebar -->
+      <aside class="details-sidebar" id="details-sidebar" aria-label="Room details panel">
+        <div class="sidebar-header">
+          <div class="sidebar-title-group">
+            <span class="sidebar-title" id="sidebar-room-name">Building name</span>
+            <span class="sidebar-subtitle" id="sidebar-room-sub">Castle building</span>
+          </div>
+          <button class="sidebar-close-btn" id="btn-close-sidebar" title="Close panel">Close</button>
+        </div>
+
+        <div class="sidebar-body">
+          <div class="sidebar-meta-card">
+            <div class="meta-row">
+              <span class="meta-label">Planned castle agents:</span>
+              <span class="meta-value" id="sidebar-meta-planned">0</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-label">Built and tested agents:</span>
+              <span class="meta-value" id="sidebar-meta-built">0</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-label">Building storeys:</span>
+              <span class="meta-value" id="sidebar-meta-storeys">1</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-label">Roof status:</span>
+              <span class="meta-value" id="sidebar-meta-status">Not started</span>
+            </div>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 600; font-size: 0.875rem;">Agents in this building:</span>
+            <button class="btn btn-xs" id="btn-jump-tracker-from-sidebar">Edit in tracker</button>
+          </div>
+
+          <div id="sidebar-items-list" style="display: flex; flex-direction: column; gap: 10px;">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 2. Timeline View Mode -->
+    <div class="view-panel" id="view-timeline">
+      <div class="timeline-header">
+        <div>
+          <span class="timeline-title">Project timeline</span>
+          <p class="timeline-notice">Items sorted chronologically by builtAt, then testedAt with browser locale formatting. Undated items appear at the end.</p>
+        </div>
+      </div>
+
+      <div class="timeline-board" id="timeline-board">
+        <!-- Rendered dynamically -->
+      </div>
+    </div>
+
+    <!-- 3. Tracker View Mode -->
+    <div class="view-panel" id="view-tracker">
+      <div class="tracker-toolbar">
+        <div class="filter-group">
+          <label for="filter-room-select" style="font-size: 0.8125rem; color: var(--text-muted);">Filter room:</label>
+          <select id="filter-room-select" class="input-control">
+            <option value="all">All rooms and groups</option>
+            <option value="mcp_brain">MCP Brain (Keep)</option>
+            <option value="room_1">Room 1 Ingestion</option>
+            <option value="room_2">Room 2 Processing</option>
+            <option value="room_3">Room 3 Analysis</option>
+            <option value="room_4">Room 4 Output</option>
+            <option value="room_5">Room 5 Memory</option>
+            <option value="room_6">Room 6 Evolution</option>
+            <option value="room_7">Room 7 Communication</option>
+            <option value="domain_pavilion">Domain pavilion (Specialists)</option>
+            <option value="existing_swarm">Existing swarm</option>
+          </select>
+
+          <label for="filter-status-select" style="font-size: 0.8125rem; color: var(--text-muted);">Filter status:</label>
+          <select id="filter-status-select" class="input-control">
+            <option value="all">All statuses</option>
+            <option value="completed">Completed</option>
+            <option value="built_tested">Built and tested</option>
+            <option value="in_progress">In progress</option>
+            <option value="not_started">Not started</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label for="search-input" style="font-size: 0.8125rem; color: var(--text-muted);">Search:</label>
+          <input type="text" id="search-input" class="input-control" placeholder="Search by name, note, or result...">
+        </div>
+      </div>
+
+      <div class="table-container">
+        <table class="data-table" id="tracker-table">
+          <thead>
+            <tr>
+              <th>Room or group</th>
+              <th>Agent name</th>
+              <th>Milestone</th>
+              <th>Status</th>
+              <th>Built at (date and time)</th>
+              <th>Tested at (date and time)</th>
+              <th>Test result</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody id="tracker-table-body">
+            <!-- Rendered dynamically -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Validation Toast Container -->
+  <div class="validation-toast" id="validation-toast" role="alert">
+    <span class="toast-text" id="toast-text">Message</span>
+    <button class="toast-close" id="btn-close-toast" title="Dismiss">Close</button>
+  </div>
+
+  <script>
+    /* =========================================================================
+       1. DATA STRUCTURE & RECONCILED SEED DATA (Exact 41 Castle Agents)
+       ========================================================================= */
+    const MASTER_PLAN_COUNT = 41;
+
+    const SEED_DATA = {
+      mcpBrain: {
+        id: "mcp_brain",
+        name: "MCP Brain",
+        role: "Core coordinator",
+        status: "built_tested", // Orchestrator verified operational via SwarmOrchestrator
+        builtAt: null,
+        testedAt: null,
+        builtOn: null,
+        testedOn: null,
+        milestone: "Core",
+        notes: "Core coordinator; routes requests across rooms and manages multi-model inference",
+        testResult: "SwarmOrchestrator runs full-stack analytical pipelines in backend/orchestration/swarm.py"
+      },
+      existingSwarm: {
+        id: "existing_swarm",
+        name: "Existing swarm, outside castle count",
+        notes: "runs today, not part of castle count",
+        items: [
+          {
+            id: "sw_datamate",
+            name: "DataMateAgent",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 1",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Data engineer role)"
+          },
+          {
+            id: "sw_quality",
+            name: "DataQualitySpecialist",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 2",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Quality role)"
+          },
+          {
+            id: "sw_eda",
+            name: "EDASpecialist",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 3",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (EDA role)"
+          },
+          {
+            id: "sw_anomaly",
+            name: "AnomalyDetector",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 4",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Anomaly detection role)"
+          },
+          {
+            id: "sw_feature",
+            name: "FeatureEngineeringAgent",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 5",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Feature engineering role)"
+          },
+          {
+            id: "sw_modeleval",
+            name: "ModelEvaluationAgent",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 6",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (ML evaluation role)"
+          },
+          {
+            id: "sw_stats",
+            name: "StatisticalAnalyst",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 7",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Statistical analysis role)"
+          },
+          {
+            id: "sw_viz",
+            name: "VisualizationSpecialist",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 8",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Visualization role)"
+          },
+          {
+            id: "sw_bi",
+            name: "BusinessIntelligenceAgent",
+            status: "built_tested",
+            builtAt: null,
+            testedAt: null,
+            builtOn: null,
+            testedOn: null,
+            milestone: "Swarm 9",
+            notes: "runs today, not part of castle count",
+            testResult: "Operational in backend/orchestration/swarm.py (Business intelligence role)"
+          }
+        ]
+      },
+      rooms: [
+        {
+          id: "room_1",
+          name: "Room 1 Ingestion",
+          plannedAgents: 5,
+          items: [
+            {
+              id: "r1_csv",
+              name: "CSVLoaderAgent",
+              status: "built_tested",
+              builtAt: null,
+              testedAt: null,
+              builtOn: null,
+              testedOn: null,
+              milestone: "1.1",
+              notes: "backend/agents/room1_ingestion/csv_loader_agent.py",
+              testResult: "CSV file ingestion with delimiter sniffing and streaming verified"
+            },
+            {
+              id: "r1_url",
+              name: "URLFetcherAgent",
+              status: "built_tested",
+              builtAt: null,
+              testedAt: null,
+              builtOn: null,
+              testedOn: null,
+              milestone: "1.2",
+              notes: "backend/agents/room1_ingestion/url_fetcher_agent.py",
+              testResult: "HTTP URL dataset fetch verified with retries and size cap"
+            },
+            {
+              id: "r1_db",
+              name: "DatabaseConnectorAgent",
+              status: "built_tested",
+              builtAt: null,
+              testedAt: null,
+              builtOn: null,
+              testedOn: null,
+              milestone: "1.3",
+              notes: "sqlite tested, postgres/mysql skipped as optional",
+              testResult: "SQLite connector tested with SELECT/WITH queries"
+            },
+            {
+              id: "r1_stream",
+              name: "StreamingIngestionAgent",
+              status: "built_tested",
+              builtAt: null,
+              testedAt: null,
+              builtOn: null,
+              testedOn: null,
+              milestone: "1.4",
+              notes: "backend/agents/room1_ingestion/streaming_ingestion_agent.py",
+              testResult: "Streaming batch feed functional with progress tracking"
+            },
+            {
+              id: "r1_fileval",
+              name: "FileValidatorAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:05:00+05:30",
+              testedAt: "2026-11-13T17:05:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "1.5",
+              notes: "backend/agents/room1_ingestion/file_validator_agent.py (.csv, .tsv, .xlsx, .xls, .json, .parquet)",
+              testResult: "12 passed, 1 skipped in test_file_validator_agent.py"
+            },
+            {
+              id: "r1_router",
+              name: "FormatRouterAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:05:00+05:30",
+              testedAt: "2026-11-13T17:05:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "1.6",
+              notes: "backend/agents/room1_ingestion/format_router_agent.py (extra beyond 41-agent plan)",
+              testResult: "Verified in tests/agents/test_format_router_agent.py (CSV, TSV, JSON, Excel, Parquet)",
+              isExtra: true
+            }
+          ]
+        },
+        {
+          id: "room_2",
+          name: "Room 2 Processing",
+          plannedAgents: 5,
+          items: [
+            {
+              id: "r2_qual",
+              name: "DataQualityAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:15:00+05:30",
+              testedAt: "2026-11-13T17:15:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "2.1",
+              notes: "backend/agents/room2_processing/data_quality_agent.py (IQR + cardinality)",
+              testResult: "Verified in tests/agents/test_data_quality_agent.py"
+            },
+            {
+              id: "r2_clean",
+              name: "DataCleanerAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:15:00+05:30",
+              testedAt: "2026-11-13T17:15:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "2.2",
+              notes: "backend/agents/room2_processing/data_cleaner_agent.py (Deterministic cleaning)",
+              testResult: "Verified in tests/agents/test_data_cleaner_agent.py"
+            },
+            {
+              id: "r2_feat",
+              name: "FeatureEngineerAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:15:00+05:30",
+              testedAt: "2026-11-13T17:15:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "2.3",
+              notes: "backend/agents/room2_processing/feature_engineer_agent.py (wraps FeatureEngineeringAgent + train-only fit)",
+              testResult: "Verified in tests/agents/test_feature_engineer_agent.py"
+            },
+            {
+              id: "r2_val",
+              name: "DataValidatorAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:15:00+05:30",
+              testedAt: "2026-11-13T17:15:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "2.4",
+              notes: "backend/agents/room2_processing/data_validator_agent.py (Schema contract gate)",
+              testResult: "Verified in tests/agents/test_data_validator_agent.py"
+            },
+            {
+              id: "r2_chunk",
+              name: "ChunkingAgent",
+              status: "built_tested",
+              builtAt: "2026-11-13T17:15:00+05:30",
+              testedAt: "2026-11-13T17:15:00+05:30",
+              builtOn: "2026-11-13",
+              testedOn: "2026-11-13",
+              milestone: "2.5",
+              notes: "backend/agents/room2_processing/chunking_agent.py (Row batching & text overlap chunking)",
+              testResult: "Verified in tests/agents/test_chunking_agent.py"
+            }
+          ]
+        },
+        {
+          id: "room_3",
+          name: "Room 3 Analysis",
+          plannedAgents: 6,
+          items: [
+            { id: "r3_1", name: "StatisticalAnalystAgent", status: "built_tested", builtAt: "2026-11-13T17:20:00+05:30", testedAt: "2026-11-13T17:20:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "3.1", notes: "backend/agents/room3_analysis/statistical_analyst_agent.py (descriptive & inferential tests)", testResult: "Verified in tests/agents/test_room3_analysis.py" },
+            { id: "r3_2", name: "MLTrainerAgent", status: "built_tested", builtAt: "2026-11-13T17:20:00+05:30", testedAt: "2026-11-13T17:20:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "3.2", notes: "backend/agents/room3_analysis/ml_trainer_agent.py (baseline models with fixed seeds)", testResult: "Verified in tests/agents/test_room3_analysis.py" },
+            { id: "r3_3", name: "AnomalyDetectorAgent", status: "built_tested", builtAt: "2026-11-13T17:20:00+05:30", testedAt: "2026-11-13T17:20:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "3.3", notes: "backend/agents/room3_analysis/anomaly_detector_agent.py (IQR + Isolation Forest)", testResult: "Verified in tests/agents/test_room3_analysis.py" },
+            { id: "r3_4", name: "BusinessInsightAgent", status: "built_tested", builtAt: "2026-11-13T17:20:00+05:30", testedAt: "2026-11-13T17:20:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "3.4", notes: "backend/agents/room3_analysis/business_insight_agent.py (evidence-grounded findings)", testResult: "Verified in tests/agents/test_room3_analysis.py" },
+            { id: "r3_5", name: "OptimizerAgent", status: "built_tested", builtAt: "2026-11-13T17:20:00+05:30", testedAt: "2026-11-13T17:20:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "3.5", notes: "backend/agents/room3_analysis/optimizer_agent.py (hyperparameter & threshold optimization)", testResult: "Verified in tests/agents/test_room3_analysis.py" },
+            { id: "r3_6", name: "ForecasterAgent", status: "built_tested", builtAt: "2026-11-13T17:20:00+05:30", testedAt: "2026-11-13T17:20:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "3.6", notes: "backend/agents/room3_analysis/forecaster_agent.py (time-series forecast + naive baseline)", testResult: "Verified in tests/agents/test_room3_analysis.py" }
+          ]
+        },
+        {
+          id: "room_4",
+          name: "Room 4 Output",
+          plannedAgents: 5,
+          items: [
+            { id: "r4_1", name: "VisualizationAgent", status: "built_tested", builtAt: "2026-11-13T17:38:00+05:30", testedAt: "2026-11-13T17:38:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "4.1", notes: "backend/agents/room4_output/visualization_agent.py (histogram, bar, line, scatter, heatmap)", testResult: "Verified in tests/agents/test_room4_output.py (2 passed)" },
+            { id: "r4_2", name: "ReportGeneratorAgent", status: "built_tested", builtAt: "2026-11-13T17:38:00+05:30", testedAt: "2026-11-13T17:38:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "4.2", notes: "backend/agents/room4_output/report_generator_agent.py (Markdown & PDF report assembly)", testResult: "Verified in tests/agents/test_room4_output.py (2 passed)" },
+            { id: "r4_3", name: "ExecutiveSummaryAgent", status: "built_tested", builtAt: "2026-11-13T17:38:00+05:30", testedAt: "2026-11-13T17:38:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "4.3", notes: "backend/agents/room4_output/executive_summary_agent.py (5-bullet evidence-locked executive summary)", testResult: "Verified in tests/agents/test_room4_output.py (2 passed)" },
+            { id: "r4_4", name: "DataStoryAgent", status: "built_tested", builtAt: "2026-11-13T17:38:00+05:30", testedAt: "2026-11-13T17:38:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "4.4", notes: "backend/agents/room4_output/data_story_agent.py (3-act narrative: context, change, action)", testResult: "Verified in tests/agents/test_room4_output.py (2 passed)" },
+            { id: "r4_5", name: "ExportAgent", status: "built_tested", builtAt: "2026-11-13T17:38:00+05:30", testedAt: "2026-11-13T17:38:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "4.5", notes: "backend/agents/room4_output/export_agent.py (chunked CSV, XLSX, JSON, PDF export)", testResult: "Verified in tests/agents/test_room4_output.py (2 passed)" }
+          ]
+        },
+        {
+          id: "room_5",
+          name: "Room 5 Memory",
+          plannedAgents: 4,
+          items: [
+            { id: "r5_1", name: "EpisodicMemoryAgent", status: "built_tested", builtAt: "2026-11-13T17:55:00+05:30", testedAt: "2026-11-13T17:55:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "5.1", notes: "backend/agents/room5_memory/episodic_memory_agent.py (Milvus + 1024-d cosine episodic store)", testResult: "Verified in tests/agents/test_room5_memory.py (2 passed)" },
+            { id: "r5_2", name: "SemanticMemoryAgent", status: "built_tested", builtAt: "2026-11-13T17:55:00+05:30", testedAt: "2026-11-13T17:55:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "5.2", notes: "backend/agents/room5_memory/semantic_memory_agent.py (traceable schema & finding semantic search)", testResult: "Verified in tests/agents/test_room5_memory.py (2 passed)" },
+            { id: "r5_3", name: "LearningAgent", status: "built_tested", builtAt: "2026-11-13T17:55:00+05:30", testedAt: "2026-11-13T17:55:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "5.3", notes: "backend/agents/room5_memory/learning_agent.py (validated correctness gate for Data Flywheel)", testResult: "Verified in tests/agents/test_room5_memory.py (2 passed)" },
+            { id: "r5_4", name: "EvolutionAgent", status: "built_tested", builtAt: "2026-11-13T17:55:00+05:30", testedAt: "2026-11-13T17:55:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "5.4", notes: "backend/agents/room5_memory/evolution_agent.py (batch failure log analysis, read-only suggestions)", testResult: "Verified in tests/agents/test_room5_memory.py (2 passed)" }
+          ]
+        },
+        {
+          id: "room_6",
+          name: "Room 6 Evolution",
+          plannedAgents: 4,
+          items: [
+            { id: "r6_1", name: "AgentCreatorAgent", status: "built_tested", builtAt: "2026-11-13T18:13:00+05:30", testedAt: "2026-11-13T18:13:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "6.1", notes: "backend/agents/room6_evolution/agent_creator_agent.py (spec only, human review required)", testResult: "Verified in tests/agents/test_room6_evolution.py (5 passed)" },
+            { id: "r6_2", name: "TaskComplexityAgent", status: "built_tested", builtAt: "2026-11-13T18:13:00+05:30", testedAt: "2026-11-13T18:13:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "6.2", notes: "backend/agents/room6_evolution/task_complexity_agent.py (simple/medium/complex rule-based routing)", testResult: "Verified in tests/agents/test_room6_evolution.py (5 passed)" },
+            { id: "r6_3", name: "AgentOptimizerAgent", status: "built_tested", builtAt: "2026-11-13T18:13:00+05:30", testedAt: "2026-11-13T18:13:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "6.3", notes: "backend/agents/room6_evolution/agent_optimizer_agent.py (single-agent log & Room 5 tuning)", testResult: "Verified in tests/agents/test_room6_evolution.py (5 passed)" },
+            { id: "r6_4", name: "SafetyValidatorAgent", status: "built_tested", builtAt: "2026-11-13T18:13:00+05:30", testedAt: "2026-11-13T18:13:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "6.4", notes: "backend/agents/room6_evolution/safety_validator_agent.py (AST check: shell, allowlisted net, outputs/ write)", testResult: "Verified in tests/agents/test_room6_evolution.py (5 passed)" }
+          ]
+        },
+        {
+          id: "room_7",
+          name: "Room 7 Communication",
+          plannedAgents: 4,
+          items: [
+            { id: "r7_1", name: "ExternalReasoningAgent", status: "built_tested", builtAt: "2026-11-13T18:21:00+05:30", testedAt: "2026-11-13T18:21:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "7.1", notes: "backend/agents/room7_communication/external_reasoning_agent.py (provider-neutral second opinion, off by default)", testResult: "Verified in tests/agents/test_room7_communication.py (5 passed)" },
+            { id: "r7_2", name: "APIGatewayAgent", status: "built_tested", builtAt: "2026-11-13T18:21:00+05:30", testedAt: "2026-11-13T18:21:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "7.2", notes: "backend/agents/room7_communication/api_gateway_agent.py (FastAPI route set & secret sanitization, off by default)", testResult: "Verified in tests/agents/test_room7_communication.py (5 passed)" },
+            { id: "r7_3", name: "WebhookAgent", status: "built_tested", builtAt: "2026-11-13T18:21:00+05:30", testedAt: "2026-11-13T18:21:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "7.3", notes: "backend/agents/room7_communication/webhook_agent.py (HMAC-SHA256 inbound webhook verifier, off by default)", testResult: "Verified in tests/agents/test_room7_communication.py (5 passed)" },
+            { id: "r7_4", name: "IntegrationAgent", status: "built_tested", builtAt: "2026-11-13T18:21:00+05:30", testedAt: "2026-11-13T18:21:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "7.4", notes: "backend/agents/room7_communication/integration_agent.py (single external connector + ExportAgent handoff, off by default)", testResult: "Verified in tests/agents/test_room7_communication.py (5 passed)" }
+          ]
+        },
+        {
+          id: "domain_pavilion",
+          name: "Domain pavilion",
+          plannedAgents: 8,
+          items: [
+            { id: "dom_34", name: "CustomerSegmentationAgent", status: "built_tested", builtAt: "2026-11-13T18:34:00+05:30", testedAt: "2026-11-13T18:34:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "Domain 1", notes: "backend/agents/domain_pavilion/customer_segmentation_agent.py (K-Means value & behavior segmentation, Sales domain)", testResult: "Verified in tests/agents/test_domain_pavilion.py (5 passed)" },
+            { id: "dom_35", name: "RevenueForecastingAgent", status: "built_tested", builtAt: "2026-11-13T18:34:00+05:30", testedAt: "2026-11-13T18:34:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "Domain 2", notes: "backend/agents/domain_pavilion/revenue_forecasting_agent.py (per-segment forecast via Agent 16, Sales domain)", testResult: "Verified in tests/agents/test_domain_pavilion.py (5 passed)" },
+            { id: "dom_36", name: "ChurnPredictionAgent", status: "built_tested", builtAt: "2026-11-13T18:34:00+05:30", testedAt: "2026-11-13T18:34:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "Domain 3", notes: "backend/agents/domain_pavilion/churn_prediction_agent.py (customer risk score & top drivers via Agent 12, Sales domain)", testResult: "Verified in tests/agents/test_domain_pavilion.py (5 passed)" },
+            { id: "dom_37", name: "PatientOutcomeAgent", status: "built_tested", builtAt: "2026-11-13T18:34:00+05:30", testedAt: "2026-11-13T18:34:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "Domain 4", notes: "backend/agents/domain_pavilion/patient_outcome_agent.py (PHI-gated outcome analysis via Agent 11, Healthcare domain)", testResult: "Verified in tests/agents/test_domain_pavilion.py (5 passed)" },
+            { id: "dom_38", name: "TreatmentOptimizationAgent", status: "built_tested", builtAt: "2026-11-13T18:34:00+05:30", testedAt: "2026-11-13T18:34:00+05:30", builtOn: "2026-11-13", testedOn: "2026-11-13", milestone: "Domain 5", notes: "backend/agents/domain_pavilion/treatment_optimization_agent.py (PHI-gated treatment pathway comparison, Healthcare domain)", testResult: "Verified in tests/agents/test_domain_pavilion.py (5 passed)" },
+            { id: "dom_39", name: "ProductionEfficiencyAgent", status: "not_started", builtAt: null, testedAt: null, builtOn: null, testedOn: null, milestone: "Domain 6", notes: "production line bottleneck detection and throughput optimization (Manufacturing domain)", testResult: "" },
+            { id: "dom_40", name: "FraudDetectionAgent", status: "not_started", builtAt: null, testedAt: null, builtOn: null, testedOn: null, milestone: "Domain 7", notes: "financial transaction anomaly detection and risk scoring (Finance domain)", testResult: "" },
+            { id: "dom_41", name: "CodeSpecialistAgent", status: "not_started", builtAt: null, testedAt: null, builtOn: null, testedOn: null, milestone: "Domain 8", notes: "DeepSeek-Coder code generation and automated test verification (Code domain)", testResult: "" }
+          ]
+        }
+      ]
+    };
+
+    /* =========================================================================
+       2. DATE & TIME HELPER UTILITIES (ISO with Local Timezone Offset)
+       ========================================================================= */
+    const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short"
+    });
+
+    function toLocalISOString(date) {
+      if (!date || isNaN(date.getTime())) return null;
+      const pad = (n) => String(n).padStart(2, '0');
+      const year = date.getFullYear();
+      const month = pad(date.getMonth() + 1);
+      const day = pad(date.getDate());
+      const hours = pad(date.getHours());
+      const minutes = pad(date.getMinutes());
+      const seconds = pad(date.getSeconds());
+
+      const offsetMinutes = -date.getTimezoneOffset();
+      const sign = offsetMinutes >= 0 ? '+' : '-';
+      const absOffset = Math.abs(offsetMinutes);
+      const offHours = pad(Math.floor(absOffset / 60));
+      const offMins = pad(absOffset % 60);
+
+      return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}${sign}${offHours}:${offMins}`;
+    }
+
+    function isoToDateTimeLocalValue(isoStr) {
+      if (!isoStr) return "";
+      try {
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return "";
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      } catch (e) {
+        return "";
+      }
+    }
+
+    function dateTimeLocalValueToISO(val) {
+      if (!val) return null;
+      const d = new Date(val);
+      if (isNaN(d.getTime())) return null;
+      return toLocalISOString(d);
+    }
+
+    function formatDisplayDateTime(isoStr) {
+      if (!isoStr) return "date unknown";
+      try {
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return "date unknown";
+        return dateTimeFormatter.format(d);
+      } catch (e) {
+        return "date unknown";
+      }
+    }
+
+    /* =========================================================================
+       3. STATE MANAGEMENT & LOCAL STORAGE PERSISTENCE
+       ========================================================================= */
+    const STORAGE_KEY = "datamate_map_v1";
+    let appState = null;
+
+    function deepClone(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function normalizeItemFields(item) {
+      if (item.builtAt === undefined) item.builtAt = null;
+      if (item.testedAt === undefined) item.testedAt = null;
+      if (item.milestone === undefined) item.milestone = "";
+      if (item.notes === undefined) item.notes = "";
+      if (item.testResult === undefined) item.testResult = "";
+    }
+
+    function loadState() {
+      const savedRaw = localStorage.getItem(STORAGE_KEY);
+      if (!savedRaw) {
+        appState = deepClone(SEED_DATA);
+        return;
+      }
+
+      try {
+        const saved = JSON.parse(savedRaw);
+        appState = deepClone(SEED_DATA);
+
+        // Merge MCP Brain
+        if (saved.mcpBrain) {
+          Object.assign(appState.mcpBrain, saved.mcpBrain);
+          normalizeItemFields(appState.mcpBrain);
+        }
+
+        // Merge existing swarm
+        if (saved.existingSwarm && Array.isArray(saved.existingSwarm.items)) {
+          saved.existingSwarm.items.forEach(savedItem => {
+            const target = appState.existingSwarm.items.find(i => i.id === savedItem.id);
+            if (target) {
+              Object.assign(target, savedItem);
+              normalizeItemFields(target);
+            }
+          });
+        }
+
+        // Merge rooms
+        if (Array.isArray(saved.rooms)) {
+          saved.rooms.forEach(savedRoom => {
+            const targetRoom = appState.rooms.find(r => r.id === savedRoom.id);
+            if (targetRoom && Array.isArray(savedRoom.items)) {
+              savedRoom.items.forEach(savedItem => {
+                const targetItem = targetRoom.items.find(i => i.id === savedItem.id);
+                if (targetItem) {
+                  const seedBuilt = (targetItem.status === "built_tested" || targetItem.status === "completed");
+                  const savedStale = (savedItem.status === "not_started" || savedItem.status === "in_progress");
+                  if (!seedBuilt || !savedStale) {
+                    Object.assign(targetItem, savedItem);
+                  }
+                  normalizeItemFields(targetItem);
+                }
+              });
+            }
+          });
+        }
+      } catch (err) {
+        console.error("Failed to parse saved state from local storage. Using seed data.", err);
+        appState = deepClone(SEED_DATA);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (err) {
+        console.error("Could not write to local storage.", err);
+      }
+    }
+
+    /* =========================================================================
+       4. METRICS AND CALCULATIONS
+       ========================================================================= */
+    function calculateMetrics() {
+      let totalSeedPlanned = 0;
+      let totalBuilt = 0;
+
+      appState.rooms.forEach(room => {
+        totalSeedPlanned += room.plannedAgents;
+        const builtCount = room.items.filter(item => {
+          if (item.isExtra) return false;
+          return item.status === "built_tested" || item.status === "completed";
+        }).length;
+        totalBuilt += builtCount;
+      });
+
+      const pct = (totalBuilt / MASTER_PLAN_COUNT) * 100;
+
+      return {
+        totalBuilt,
+        masterPlanTotal: MASTER_PLAN_COUNT,
+        seedTotal: totalSeedPlanned,
+        percentage: pct.toFixed(1),
+        isReconciled: (totalSeedPlanned === MASTER_PLAN_COUNT)
+      };
+    }
+
+    function updateStatsHeader() {
+      const m = calculateMetrics();
+      document.getElementById("stat-castle-completion").textContent = `${m.totalBuilt} of ${m.masterPlanTotal} planned agents`;
+      document.getElementById("stat-progress-fill").style.width = `${m.percentage}%`;
+      document.getElementById("stat-castle-pct").textContent = `${m.percentage}%`;
+
+      const mcpStatusLabel = getStatusLabel(appState.mcpBrain.status);
+      document.getElementById("stat-mcp-status").textContent = mcpStatusLabel;
+    }
+
+    function getStatusLabel(status) {
+      switch (status) {
+        case "completed": return "Completed";
+        case "built_tested": return "Built and tested";
+        case "in_progress": return "In progress";
+        case "not_started": return "Not started";
+        default: return status;
+      }
+    }
+
+    function getStatusBadgeClass(status, isSwarm = false) {
+      if (isSwarm) return "badge-swarm";
+      switch (status) {
+        case "completed": return "badge-completed";
+        case "built_tested": return "badge-built";
+        case "in_progress": return "badge-progress";
+        case "not_started": return "badge-notstarted";
+        default: return "badge-notstarted";
+      }
+    }
+
+    /* =========================================================================
+       5. NOTIFICATIONS AND VALIDATION
+       ========================================================================= */
+    const toastElem = document.getElementById("validation-toast");
+    const toastTextElem = document.getElementById("toast-text");
+    let toastTimeout = null;
+
+    function showToast(message, type = "info") {
+      clearTimeout(toastTimeout);
+      toastElem.className = `validation-toast show toast-${type}`;
+      toastTextElem.textContent = message;
+      toastTimeout = setTimeout(() => {
+        toastElem.classList.remove("show");
+      }, 5000);
+    }
+
+    document.getElementById("btn-close-toast").addEventListener("click", () => {
+      toastElem.classList.remove("show");
+    });
+
+    /* =========================================================================
+       6. TRACKER VIEW
+       ========================================================================= */
+    function renderTrackerTable() {
+      const tbody = document.getElementById("tracker-table-body");
+      tbody.innerHTML = "";
+
+      const roomFilter = document.getElementById("filter-room-select").value;
+      const statusFilter = document.getElementById("filter-status-select").value;
+      const searchQuery = document.getElementById("search-input").value.trim().toLowerCase();
+
+      const rows = [];
+
+      // 1. MCP Brain
+      rows.push({
+        roomGroupId: "mcp_brain",
+        roomGroupName: "Core coordinator (Keep)",
+        item: appState.mcpBrain,
+        isSwarm: false
+      });
+
+      // 2. Room items
+      appState.rooms.forEach(room => {
+        room.items.forEach(item => {
+          rows.push({
+            roomGroupId: room.id,
+            roomGroupName: room.name,
+            item: item,
+            isSwarm: false
+          });
+        });
+      });
+
+      // 3. Existing swarm
+      appState.existingSwarm.items.forEach(item => {
+        rows.push({
+          roomGroupId: "existing_swarm",
+          roomGroupName: "Existing swarm",
+          item: item,
+          isSwarm: true
+        });
+      });
+
+      const filtered = rows.filter(r => {
+        if (roomFilter !== "all" && r.roomGroupId !== roomFilter) return false;
+        if (statusFilter !== "all" && r.item.status !== statusFilter) return false;
+
+        if (searchQuery) {
+          const matchName = r.item.name.toLowerCase().includes(searchQuery);
+          const matchNotes = (r.item.notes || "").toLowerCase().includes(searchQuery);
+          const matchResult = (r.item.testResult || "").toLowerCase().includes(searchQuery);
+          const matchMilestone = (r.item.milestone || "").toLowerCase().includes(searchQuery);
+          if (!matchName && !matchNotes && !matchResult && !matchMilestone) return false;
+        }
+
+        return true;
+      });
+
+      filtered.forEach(r => {
+        const tr = document.createElement("tr");
+
+        // Room column
+        const tdRoom = document.createElement("td");
+        tdRoom.className = "table-cell-room";
+        tdRoom.textContent = r.roomGroupName;
+        tr.appendChild(tdRoom);
+
+        // Name column
+        const tdName = document.createElement("td");
+        tdName.className = "table-cell-name";
+        tdName.textContent = r.item.name;
+        if (r.item.isExtra) {
+          const extraSpan = document.createElement("span");
+          extraSpan.style.cssText = "font-size: 0.7rem; color: var(--text-muted); margin-left: 6px; font-weight: normal;";
+          extraSpan.textContent = "(extra beyond plan)";
+          tdName.appendChild(extraSpan);
+        }
+        tr.appendChild(tdName);
+
+        // Milestone column
+        const tdMilestone = document.createElement("td");
+        const inputMilestone = document.createElement("input");
+        inputMilestone.type = "text";
+        inputMilestone.className = "table-input";
+        inputMilestone.style.width = "85px";
+        inputMilestone.value = r.item.milestone || "";
+        inputMilestone.placeholder = "e.g. 1.1";
+        inputMilestone.addEventListener("change", (e) => {
+          r.item.milestone = e.target.value.trim();
+          saveState();
+          renderTimeline();
+        });
+        tdMilestone.appendChild(inputMilestone);
+        tr.appendChild(tdMilestone);
+
+        // Status dropdown column
+        const tdStatus = document.createElement("td");
+        const select = document.createElement("select");
+        select.className = "table-select";
+        [
+          { val: "not_started", label: "Not started" },
+          { val: "in_progress", label: "In progress" },
+          { val: "built_tested", label: "Built and tested" },
+          { val: "completed", label: "Completed" }
+        ].forEach(opt => {
+          const optElem = document.createElement("option");
+          optElem.value = opt.val;
+          optElem.textContent = opt.label;
+          if (r.item.status === opt.val) optElem.selected = true;
+          select.appendChild(optElem);
+        });
+
+        let previousStatus = r.item.status;
+
+        select.addEventListener("change", (e) => {
+          const nextStatus = e.target.value;
+
+          if (nextStatus === "completed") {
+            const hasTestResult = (r.item.testResult && r.item.testResult.trim().length > 0);
+            if (!hasTestResult) {
+              e.target.value = previousStatus;
+              showToast(`Test result must be provided before marking "${r.item.name}" as completed.`, "error");
+              const testInput = tr.querySelector(".test-result-input");
+              if (testInput) testInput.focus();
+              return;
+            }
+          }
+
+          previousStatus = nextStatus;
+          r.item.status = nextStatus;
+          saveState();
+          updateStatsHeader();
+          rebuildCastleScene();
+          renderTimeline();
+          showToast(`Updated "${r.item.name}" status to ${getStatusLabel(nextStatus)}.`, "success");
+        });
+
+        tdStatus.appendChild(select);
+        tr.appendChild(tdStatus);
+
+        // Built at column (datetime-local + Set to now button)
+        const tdBuilt = document.createElement("td");
+        const wrapBuilt = document.createElement("div");
+        wrapBuilt.className = "table-datetime-wrapper";
+
+        const inputBuilt = document.createElement("input");
+        inputBuilt.type = "datetime-local";
+        inputBuilt.className = "table-datetime-input";
+        inputBuilt.value = isoToDateTimeLocalValue(r.item.builtAt);
+        inputBuilt.title = r.item.builtAt ? `Stored ISO: ${r.item.builtAt}` : "date unknown";
+
+        inputBuilt.addEventListener("change", (e) => {
+          r.item.builtAt = dateTimeLocalValueToISO(e.target.value);
+          r.item.builtOn = r.item.builtAt ? r.item.builtAt.split('T')[0] : null;
+          inputBuilt.title = r.item.builtAt ? `Stored ISO: ${r.item.builtAt}` : "date unknown";
+          saveState();
+          renderTimeline();
+        });
+
+        const btnBuiltNow = document.createElement("button");
+        btnBuiltNow.className = "btn btn-xs";
+        btnBuiltNow.textContent = "Set to now";
+        btnBuiltNow.title = "Set built time to current local timestamp";
+        btnBuiltNow.addEventListener("click", () => {
+          const nowIso = toLocalISOString(new Date());
+          r.item.builtAt = nowIso;
+          r.item.builtOn = nowIso.split('T')[0];
+          inputBuilt.value = isoToDateTimeLocalValue(nowIso);
+          inputBuilt.title = `Stored ISO: ${nowIso}`;
+          saveState();
+          renderTimeline();
+          showToast(`Set "${r.item.name}" built timestamp to now.`, "info");
+        });
+
+        wrapBuilt.appendChild(inputBuilt);
+        wrapBuilt.appendChild(btnBuiltNow);
+        tdBuilt.appendChild(wrapBuilt);
+        tr.appendChild(tdBuilt);
+
+        // Tested at column (datetime-local + Set to now button)
+        const tdTested = document.createElement("td");
+        const wrapTested = document.createElement("div");
+        wrapTested.className = "table-datetime-wrapper";
+
+        const inputTested = document.createElement("input");
+        inputTested.type = "datetime-local";
+        inputTested.className = "table-datetime-input";
+        inputTested.value = isoToDateTimeLocalValue(r.item.testedAt);
+        inputTested.title = r.item.testedAt ? `Stored ISO: ${r.item.testedAt}` : "date unknown";
+
+        inputTested.addEventListener("change", (e) => {
+          r.item.testedAt = dateTimeLocalValueToISO(e.target.value);
+          r.item.testedOn = r.item.testedAt ? r.item.testedAt.split('T')[0] : null;
+          inputTested.title = r.item.testedAt ? `Stored ISO: ${r.item.testedAt}` : "date unknown";
+          saveState();
+          renderTimeline();
+        });
+
+        const btnTestedNow = document.createElement("button");
+        btnTestedNow.className = "btn btn-xs";
+        btnTestedNow.textContent = "Set to now";
+        btnTestedNow.title = "Set tested time to current local timestamp";
+        btnTestedNow.addEventListener("click", () => {
+          const nowIso = toLocalISOString(new Date());
+          r.item.testedAt = nowIso;
+          r.item.testedOn = nowIso.split('T')[0];
+          inputTested.value = isoToDateTimeLocalValue(nowIso);
+          inputTested.title = `Stored ISO: ${nowIso}`;
+          saveState();
+          renderTimeline();
+          showToast(`Set "${r.item.name}" tested timestamp to now.`, "info");
+        });
+
+        wrapTested.appendChild(inputTested);
+        wrapTested.appendChild(btnTestedNow);
+        tdTested.appendChild(wrapTested);
+        tr.appendChild(tdTested);
+
+        // Test result column
+        const tdResult = document.createElement("td");
+        const inputResult = document.createElement("input");
+        inputResult.type = "text";
+        inputResult.className = "table-input test-result-input";
+        inputResult.value = r.item.testResult || "";
+        inputResult.placeholder = "Enter test verification text...";
+
+        inputResult.addEventListener("change", (e) => {
+          const val = e.target.value.trim();
+          r.item.testResult = val;
+
+          if (val.length > 0 && (r.item.status === "not_started" || r.item.status === "in_progress")) {
+            r.item.status = "built_tested";
+            select.value = "built_tested";
+            previousStatus = "built_tested";
+            showToast(`Status for "${r.item.name}" automatically updated to built and tested after test result entry.`, "info");
+          }
+
+          saveState();
+          updateStatsHeader();
+          rebuildCastleScene();
+          renderTimeline();
+        });
+
+        tdResult.appendChild(inputResult);
+        tr.appendChild(tdResult);
+
+        // Notes column
+        const tdNotes = document.createElement("td");
+        const inputNotes = document.createElement("input");
+        inputNotes.type = "text";
+        inputNotes.className = "table-input";
+        inputNotes.value = r.item.notes || "";
+        inputNotes.placeholder = "Notes...";
+        inputNotes.addEventListener("change", (e) => {
+          r.item.notes = e.target.value;
+          saveState();
+          renderTimeline();
+        });
+        tdNotes.appendChild(inputNotes);
+        tr.appendChild(tdNotes);
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    /* =========================================================================
+       7. TIMELINE VIEW (Chronological builtAt/testedAt + Intl Formatting)
+       ========================================================================= */
+    function renderTimeline() {
+      const board = document.getElementById("timeline-board");
+      board.innerHTML = "";
+
+      const allItems = [];
+
+      allItems.push({ item: appState.mcpBrain, roomName: "Core coordinator", isSwarm: false });
+
+      appState.rooms.forEach(room => {
+        room.items.forEach(item => {
+          allItems.push({ item, roomName: room.name, isSwarm: false });
+        });
+      });
+
+      appState.existingSwarm.items.forEach(item => {
+        allItems.push({ item, roomName: "Existing swarm", isSwarm: true });
+      });
+
+      const datedItems = [];
+      const undatedItems = [];
+
+      allItems.forEach(entry => {
+        const timeKey = entry.item.builtAt || entry.item.testedAt;
+        if (!timeKey) {
+          undatedItems.push(entry);
+        } else {
+          datedItems.push(entry);
+        }
+      });
+
+      datedItems.sort((a, b) => {
+        const timeA = new Date(a.item.builtAt || a.item.testedAt).getTime();
+        const timeB = new Date(b.item.builtAt || b.item.testedAt).getTime();
+        return timeA - timeB;
+      });
+
+      const groups = {};
+      datedItems.forEach(entry => {
+        const timestamp = entry.item.builtAt || entry.item.testedAt;
+        const dayKey = timestamp.split('T')[0];
+        if (!groups[dayKey]) groups[dayKey] = [];
+        groups[dayKey].push(entry);
+      });
+
+      const sortedDayKeys = Object.keys(groups).sort();
+
+      sortedDayKeys.forEach(dayKey => {
+        let displayDayHeader = dayKey;
+        try {
+          const d = new Date(dayKey + "T00:00:00");
+          displayDayHeader = new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(d);
+        } catch (e) {}
+
+        const col = createTimelineColumn(displayDayHeader, groups[dayKey]);
+        board.appendChild(col);
+      });
+
+      const undatedCol = createTimelineColumn("Undated (date unknown)", undatedItems);
+      board.appendChild(undatedCol);
+    }
+
+    function createTimelineColumn(titleText, items) {
+      const col = document.createElement("div");
+      col.className = "timeline-column";
+
+      const header = document.createElement("div");
+      header.className = "timeline-column-header";
+
+      const title = document.createElement("span");
+      title.className = "timeline-column-title";
+      title.textContent = titleText;
+      header.appendChild(title);
+
+      const count = document.createElement("span");
+      count.className = "timeline-column-count";
+      count.textContent = `${items.length} item${items.length === 1 ? '' : 's'}`;
+      header.appendChild(count);
+
+      col.appendChild(header);
+
+      const body = document.createElement("div");
+      body.className = "timeline-column-body";
+
+      items.forEach(entry => {
+        const card = document.createElement("div");
+        card.className = "item-card";
+
+        const top = document.createElement("div");
+        top.className = "item-card-header";
+
+        const name = document.createElement("span");
+        name.className = "item-card-title";
+        name.textContent = entry.item.name;
+        top.appendChild(name);
+
+        const badge = document.createElement("span");
+        badge.className = `status-badge ${getStatusBadgeClass(entry.item.status, entry.isSwarm)}`;
+        badge.textContent = getStatusLabel(entry.item.status);
+        top.appendChild(badge);
+
+        card.appendChild(top);
+
+        const roomTag = document.createElement("div");
+        roomTag.style.cssText = "font-size: 0.72rem; color: var(--text-muted);";
+        roomTag.textContent = `${entry.roomName}${entry.item.milestone ? ` | Milestone ${entry.item.milestone}` : ''}`;
+        card.appendChild(roomTag);
+
+        const timestampsDiv = document.createElement("div");
+        timestampsDiv.className = "item-timestamps";
+        const builtFormatted = formatDisplayDateTime(entry.item.builtAt);
+        const testedFormatted = formatDisplayDateTime(entry.item.testedAt);
+        timestampsDiv.innerHTML = `<div>Built: ${builtFormatted}</div><div>Tested: ${testedFormatted}</div>`;
+        card.appendChild(timestampsDiv);
+
+        if (entry.item.notes) {
+          const notes = document.createElement("div");
+          notes.className = "item-notes";
+          notes.textContent = entry.item.notes;
+          card.appendChild(notes);
+        }
+
+        if (entry.item.testResult) {
+          const testRes = document.createElement("div");
+          testRes.className = "item-test-result";
+          testRes.textContent = `Test: ${entry.item.testResult}`;
+          card.appendChild(testRes);
+        }
+
+        body.appendChild(card);
+      });
+
+      col.appendChild(body);
+      return col;
+    }
+
+    /* =========================================================================
+       8. CASTLE 3D VIEW (Three.js r128 UMD, 8 Castle Buildings + Central Keep)
+       ========================================================================= */
+    let scene, camera, renderer;
+    let threeContainer = null;
+    let interactiveObjects = [];
+    let roomLabels = [];
+    let currentSelectedTarget = null;
+    let hoveredObject = null;
+
+    let camRadius = 48;
+    let camTheta = 0.55;
+    let camPhi = 0.95;
+    const camTarget = new THREE.Vector3(0, 2.5, 0);
+
+    let isPointerDragging = false;
+    let prevPointerX = 0;
+    let prevPointerY = 0;
+    let pointerDownCoord = { x: 0, y: 0 };
+
+    const raycaster = new THREE.Raycaster();
+    const mouseNDC = new THREE.Vector2();
+
+    const COURTYARD_RADIUS = 21.5;
+    const ROOM_RING_RADIUS = 12.5;
+
+    function init3D() {
+      threeContainer = document.getElementById("three-canvas-container");
+      const width = threeContainer.clientWidth || 800;
+      const height = threeContainer.clientHeight || 600;
+
+      scene = new THREE.Scene();
+
+      camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
+      updateCameraPosition();
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      threeContainer.appendChild(renderer.domElement);
+
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+      scene.add(ambientLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfffaed, 0.95);
+      sunLight.position.set(30, 50, 25);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 1024;
+      sunLight.shadow.mapSize.height = 1024;
+      sunLight.shadow.camera.near = 10;
+      sunLight.shadow.camera.far = 130;
+      sunLight.shadow.camera.left = -32;
+      sunLight.shadow.camera.right = 32;
+      sunLight.shadow.camera.top = 32;
+      sunLight.shadow.camera.bottom = -32;
+      scene.add(sunLight);
+
+      const skyFill = new THREE.DirectionalLight(0x38bdf8, 0.35);
+      skyFill.position.set(-25, 25, -25);
+      scene.add(skyFill);
+
+      rebuildCastleScene();
+      setupCustomOrbitInteraction();
+      window.addEventListener("resize", onWindowResize);
+      animate();
+    }
+
+    function updateCameraPosition() {
+      camera.position.x = camTarget.x + camRadius * Math.sin(camPhi) * Math.sin(camTheta);
+      camera.position.y = camTarget.y + camRadius * Math.cos(camPhi);
+      camera.position.z = camTarget.z + camRadius * Math.sin(camPhi) * Math.cos(camTheta);
+      camera.lookAt(camTarget);
+      updateLabelVisibilities();
+    }
+
+    function updateLabelVisibilities() {
+      const isZoomedClose = (camRadius <= 50);
+
+      roomLabels.forEach(labelItem => {
+        const isHovered = (hoveredObject && (hoveredObject === labelItem.parentGroup || hoveredObject.parent === labelItem.parentGroup));
+        const isSelected = (currentSelectedTarget && currentSelectedTarget.room && currentSelectedTarget.room.id === labelItem.roomId);
+
+        if (isHovered || isSelected || isZoomedClose) {
+          labelItem.sprite.visible = true;
+        } else {
+          labelItem.sprite.visible = false;
+        }
+      });
+    }
+
+    function rebuildCastleScene() {
+      interactiveObjects.forEach(obj => scene.remove(obj));
+      interactiveObjects = [];
+      roomLabels = [];
+
+      const childrenToRemove = [];
+      scene.children.forEach(child => {
+        if (!child.isLight) childrenToRemove.push(child);
+      });
+      childrenToRemove.forEach(child => scene.remove(child));
+
+      createCastleGroundAndCourtyard();
+      createCurtainWallWithCrenellations();
+      createCentralKeep();
+      createCastleRoomBuildings();
+      createSwarmPillarsOutsideWall();
+
+      updateLabelVisibilities();
+    }
+
+    function createCastleGroundAndCourtyard() {
+      const outerTerrainGeo = new THREE.CylinderGeometry(44, 46, 0.4, 64);
+      const outerTerrainMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.95,
+        metalness: 0.05
+      });
+      const outerTerrain = new THREE.Mesh(outerTerrainGeo, outerTerrainMat);
+      outerTerrain.position.y = -0.4;
+      outerTerrain.receiveShadow = true;
+      scene.add(outerTerrain);
+
+      const courtyardGeo = new THREE.CylinderGeometry(COURTYARD_RADIUS, COURTYARD_RADIUS + 0.4, 0.42, 64);
+      const courtyardMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.85,
+        metalness: 0.1
+      });
+      const courtyard = new THREE.Mesh(courtyardGeo, courtyardMat);
+      courtyard.position.y = -0.19;
+      courtyard.receiveShadow = true;
+      scene.add(courtyard);
+
+      const grid = new THREE.GridHelper(COURTYARD_RADIUS * 2, 28, 0x475569, 0x3b4c63);
+      grid.position.y = 0.03;
+      scene.add(grid);
+    }
+
+    function createCurtainWallWithCrenellations() {
+      const wallGroup = new THREE.Group();
+      const numSegments = 24;
+      const wallHeight = 3.6;
+      const wallThickness = 0.8;
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        roughness: 0.8,
+        metalness: 0.15
+      });
+
+      const merlonMat = new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        roughness: 0.7,
+        metalness: 0.2
+      });
+
+      for (let i = 0; i < numSegments; i++) {
+        if (i === 0) {
+          createCastleGate(wallGroup, COURTYARD_RADIUS);
+          continue;
+        }
+
+        const angle = (i / numSegments) * Math.PI * 2;
+        const nextAngle = ((i + 1) / numSegments) * Math.PI * 2;
+        const midAngle = (angle + nextAngle) / 2;
+
+        const x = Math.cos(midAngle) * COURTYARD_RADIUS;
+        const z = Math.sin(midAngle) * COURTYARD_RADIUS;
+
+        const segmentLength = (2 * Math.PI * COURTYARD_RADIUS / numSegments) * 1.02;
+
+        const wallSegGeo = new THREE.BoxGeometry(segmentLength, wallHeight, wallThickness);
+        const wallSeg = new THREE.Mesh(wallSegGeo, wallMat);
+        wallSeg.position.set(x, wallHeight / 2, z);
+        wallSeg.rotation.y = -midAngle + Math.PI / 2;
+        wallSeg.castShadow = true;
+        wallSeg.receiveShadow = true;
+        wallGroup.add(wallSeg);
+
+        const numMerlons = 3;
+        const merlonWidth = segmentLength / (numMerlons * 2);
+        const merlonHeight = 0.6;
+        const merlonDepth = wallThickness + 0.1;
+
+        for (let m = 0; m < numMerlons; m++) {
+          const merlonGeo = new THREE.BoxGeometry(merlonWidth, merlonHeight, merlonDepth);
+          const merlon = new THREE.Mesh(merlonGeo, merlonMat);
+          const localX = (m - (numMerlons - 1) / 2) * (merlonWidth * 2);
+          merlon.position.set(localX, wallHeight / 2 + merlonHeight / 2, 0);
+          merlon.castShadow = true;
+          wallSeg.add(merlon);
+        }
+
+        if (i % 4 === 0) {
+          const turretGeo = new THREE.CylinderGeometry(1.3, 1.4, wallHeight + 1.2, 16);
+          const turret = new THREE.Mesh(turretGeo, wallMat);
+          turret.position.set(x, (wallHeight + 1.2) / 2, z);
+          turret.castShadow = true;
+          wallGroup.add(turret);
+
+          const coneGeo = new THREE.ConeGeometry(1.5, 1.2, 16);
+          const cone = new THREE.Mesh(coneGeo, new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 }));
+          cone.position.set(x, wallHeight + 1.2 + 0.6, z);
+          cone.castShadow = true;
+          wallGroup.add(cone);
+        }
+      }
+
+      scene.add(wallGroup);
+    }
+
+    function createCastleGate(wallGroup, radius) {
+      const gateMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
+      const towerL = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.4, 4.8, 16), gateMat);
+      towerL.position.set(-2.4, 2.4, radius);
+      towerL.castShadow = true;
+      wallGroup.add(towerL);
+
+      const towerR = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.4, 4.8, 16), gateMat);
+      towerR.position.set(2.4, 2.4, radius);
+      towerR.castShadow = true;
+      wallGroup.add(towerR);
+
+      const archBeam = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.0, 1.2), gateMat);
+      archBeam.position.set(0, 4.2, radius);
+      archBeam.castShadow = true;
+      wallGroup.add(archBeam);
+    }
+
+    function createCentralKeep() {
+      const keepGroup = new THREE.Group();
+      keepGroup.position.set(0, 0, 0);
+
+      const keepWidth = 5.2;
+      const keepHeight = 12.0;
+
+      const keepGeo = new THREE.BoxGeometry(keepWidth, keepHeight, keepWidth);
+      const keepMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.7,
+        metalness: 0.2
+      });
+      const keepMesh = new THREE.Mesh(keepGeo, keepMat);
+      keepMesh.position.y = keepHeight / 2;
+      keepMesh.castShadow = true;
+      keepMesh.receiveShadow = true;
+      keepGroup.add(keepMesh);
+
+      const rimGeo = new THREE.BoxGeometry(keepWidth + 0.6, 0.8, keepWidth + 0.6);
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.y = keepHeight + 0.4;
+      rim.castShadow = true;
+      keepGroup.add(rim);
+
+      const merlonSize = 0.6;
+      for (let x = -1; x <= 1; x++) {
+        for (let z = -1; z <= 1; z++) {
+          if (Math.abs(x) === 1 || Math.abs(z) === 1) {
+            const mMesh = new THREE.Mesh(
+              new THREE.BoxGeometry(merlonSize, 0.8, merlonSize),
+              rimMat
+            );
+            mMesh.position.set(x * (keepWidth / 2), keepHeight + 1.2, z * (keepWidth / 2));
+            mMesh.castShadow = true;
+            keepGroup.add(mMesh);
+          }
+        }
+      }
+
+      const doorGeo = new THREE.BoxGeometry(1.6, 2.6, 0.2);
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+      const door = new THREE.Mesh(doorGeo, doorMat);
+      door.position.set(0, 1.3, keepWidth / 2 + 0.05);
+      keepGroup.add(door);
+
+      const isBuilt = (appState.mcpBrain.status === "built_tested" || appState.mcpBrain.status === "completed");
+      const brainColor = isBuilt ? 0x22c55e : 0xf59e0b;
+
+      const beaconGeo = new THREE.OctahedronGeometry(1.4, 2);
+      const beaconMat = new THREE.MeshStandardMaterial({
+        color: brainColor,
+        emissive: brainColor,
+        emissiveIntensity: 0.5,
+        roughness: 0.2,
+        metalness: 0.8
+      });
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+      beacon.position.y = keepHeight + 2.2;
+      beacon.name = "keepBeacon";
+      keepGroup.add(beacon);
+
+      const haloGeo = new THREE.IcosahedronGeometry(1.9, 1);
+      const haloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.4 });
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.position.y = keepHeight + 2.2;
+      halo.name = "keepHalo";
+      keepGroup.add(halo);
+
+      const labelSprite = createTextLabelSprite("MCP Brain (Keep)", 0x38bdf8);
+      labelSprite.position.set(0, keepHeight + 4.2, 0);
+      keepGroup.add(labelSprite);
+
+      keepGroup.userData = {
+        type: "mcp_brain",
+        title: "MCP Brain",
+        sub: "Central castle keep coordinator",
+        status: appState.mcpBrain.status,
+        item: appState.mcpBrain
+      };
+
+      scene.add(keepGroup);
+      interactiveObjects.push(keepGroup);
+    }
+
+    function createCastleRoomBuildings() {
+      // 8 castle buildings: 7 rooms + 1 Domain pavilion arranged clockwise from front
+      const numBuildings = appState.rooms.length;
+
+      appState.rooms.forEach((room, index) => {
+        const angle = Math.PI / 2 - (index / numBuildings) * Math.PI * 2;
+        const x = Math.cos(angle) * ROOM_RING_RADIUS;
+        const z = Math.sin(angle) * ROOM_RING_RADIUS;
+
+        const buildingGroup = new THREE.Group();
+        buildingGroup.position.set(x, 0, z);
+        buildingGroup.rotation.y = -angle - Math.PI / 2;
+
+        const builtCount = room.items.filter(item => {
+          if (item.isExtra) return false;
+          return item.status === "built_tested" || item.status === "completed";
+        }).length;
+
+        const storeys = Math.max(1, builtCount);
+        const storeyHeight = 1.0;
+        const buildingWidth = 4.4;
+        const buildingDepth = 3.4;
+        const totalWallHeight = storeys * storeyHeight;
+
+        const wallMat = new THREE.MeshStandardMaterial({
+          color: (room.id === "domain_pavilion") ? 0x3e3852 : 0x475569,
+          roughness: 0.8,
+          metalness: 0.1
+        });
+
+        for (let s = 0; s < storeys; s++) {
+          const storeyGeo = new THREE.BoxGeometry(buildingWidth, storeyHeight, buildingDepth);
+          const storeyMesh = new THREE.Mesh(storeyGeo, wallMat);
+          storeyMesh.position.y = s * storeyHeight + storeyHeight / 2;
+          storeyMesh.castShadow = true;
+          storeyMesh.receiveShadow = true;
+          buildingGroup.add(storeyMesh);
+
+          const trimGeo = new THREE.BoxGeometry(buildingWidth + 0.2, 0.12, buildingDepth + 0.2);
+          const trimMesh = new THREE.Mesh(trimGeo, new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 }));
+          trimMesh.position.y = s * storeyHeight;
+          buildingGroup.add(trimMesh);
+        }
+
+        const doorGeo = new THREE.BoxGeometry(1.2, 1.8, 0.2);
+        const doorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+        const door = new THREE.Mesh(doorGeo, doorMat);
+        door.position.set(0, 0.9, buildingDepth / 2 + 0.05);
+        buildingGroup.add(door);
+
+        let roofColor;
+        let statusText;
+        if (builtCount >= room.plannedAgents) {
+          roofColor = 0x22c55e;
+          statusText = "Fully built and tested";
+        } else if (builtCount > 0) {
+          roofColor = 0xf59e0b;
+          statusText = "Partially built";
+        } else {
+          roofColor = (room.id === "domain_pavilion") ? 0xa855f7 : 0x64748b;
+          statusText = "Not started";
+        }
+
+        const roofHeight = 1.4;
+        const roofGeo = new THREE.ConeGeometry(3.2, roofHeight, 4);
+        const roofMat = new THREE.MeshStandardMaterial({
+          color: roofColor,
+          roughness: 0.4,
+          metalness: 0.2
+        });
+        const roof = new THREE.Mesh(roofGeo, roofMat);
+        roof.position.y = totalWallHeight + roofHeight / 2;
+        roof.rotation.y = Math.PI / 4;
+        roof.castShadow = true;
+        buildingGroup.add(roof);
+
+        // Small cubes inside / atop building representing agents
+        const items = room.items;
+        const cols = (room.id === "domain_pavilion") ? 4 : 3;
+        const cubeSpacingX = 0.95;
+        const cubeSpacingZ = 0.9;
+        const cubeSize = 0.46;
+
+        items.forEach((item, itemIdx) => {
+          const col = itemIdx % cols;
+          const row = Math.floor(itemIdx / cols);
+
+          let cubeObject;
+          if (item.status === "completed" || item.status === "built_tested") {
+            const geo = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
+            const mat = new THREE.MeshStandardMaterial({
+              color: 0x22c55e,
+              roughness: 0.3,
+              metalness: 0.3
+            });
+            cubeObject = new THREE.Mesh(geo, mat);
+          } else if (item.status === "in_progress") {
+            const geo = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
+            const mat = new THREE.MeshStandardMaterial({
+              color: 0xf59e0b,
+              roughness: 0.3,
+              metalness: 0.3
+            });
+            cubeObject = new THREE.Mesh(geo, mat);
+          } else {
+            const boxGeo = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
+            const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+            cubeObject = new THREE.LineSegments(edgesGeo, new THREE.LineBasicMaterial({ color: 0x94a3b8 }));
+          }
+
+          const localX = (col - (cols - 1) / 2) * cubeSpacingX;
+          const localZ = (row - 0.5) * cubeSpacingZ;
+          cubeObject.position.set(localX, totalWallHeight + roofHeight + cubeSize / 2 + 0.1, localZ);
+
+          cubeObject.userData = {
+            type: "agent",
+            item: item,
+            roomName: room.name
+          };
+
+          buildingGroup.add(cubeObject);
+        });
+
+        const labelText = `${room.name}, ${builtCount}/${room.plannedAgents}`;
+        const labelSprite = createTextLabelSprite(labelText, roofColor);
+        labelSprite.position.set(0, totalWallHeight + roofHeight + 1.6, 0);
+        buildingGroup.add(labelSprite);
+
+        roomLabels.push({
+          sprite: labelSprite,
+          roomId: room.id,
+          parentGroup: buildingGroup
+        });
+
+        buildingGroup.userData = {
+          type: "room",
+          room: room,
+          builtCount: builtCount,
+          storeys: storeys,
+          statusText: statusText,
+          roofHex: roofColor
+        };
+
+        scene.add(buildingGroup);
+        interactiveObjects.push(buildingGroup);
+      });
+    }
+
+    function createSwarmPillarsOutsideWall() {
+      const swarmGroup = new THREE.Group();
+      swarmGroup.position.set(28.0, 0, -8.0);
+
+      const swarmDaisGeo = new THREE.CylinderGeometry(4.8, 5.0, 0.5, 32);
+      const swarmDaisMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.8,
+        metalness: 0.2
+      });
+      const swarmDais = new THREE.Mesh(swarmDaisGeo, swarmDaisMat);
+      swarmDais.position.y = 0.25;
+      swarmDais.castShadow = true;
+      swarmDais.receiveShadow = true;
+      swarmGroup.add(swarmDais);
+
+      const ringGeo = new THREE.RingGeometry(4.8, 5.0, 32);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xa855f7, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.51;
+      swarmGroup.add(ring);
+
+      const swarmItems = appState.existingSwarm.items;
+      const count = swarmItems.length;
+      const pillarRadius = 2.8;
+
+      swarmItems.forEach((swItem, idx) => {
+        const theta = (idx / count) * Math.PI * 2;
+        const pillarHeight = 1.6;
+        const pillarGeo = new THREE.CylinderGeometry(0.35, 0.38, pillarHeight, 16);
+        const pillarMat = new THREE.MeshStandardMaterial({
+          color: 0xa855f7,
+          emissive: 0x7c3aed,
+          emissiveIntensity: 0.3,
+          roughness: 0.3,
+          metalness: 0.4
+        });
+
+        const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+        pillar.position.set(
+          Math.cos(theta) * pillarRadius,
+          0.5 + pillarHeight / 2,
+          Math.sin(theta) * pillarRadius
+        );
+        pillar.castShadow = true;
+
+        pillar.userData = {
+          type: "agent",
+          item: swItem,
+          roomName: "Existing swarm"
+        };
+
+        swarmGroup.add(pillar);
+      });
+
+      const labelSprite = createTextLabelSprite("Existing swarm, outside castle count", 0xa855f7);
+      labelSprite.position.set(0, 3.4, 0);
+      swarmGroup.add(labelSprite);
+
+      swarmGroup.userData = {
+        type: "existing_swarm",
+        title: "Existing swarm",
+        sub: "outside castle count",
+        items: swarmItems
+      };
+
+      scene.add(swarmGroup);
+      interactiveObjects.push(swarmGroup);
+    }
+
+    function createTextLabelSprite(text, colorHex = 0xffffff) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 128;
+      const ctx = canvas.getContext("2d");
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 4;
+      roundRect(ctx, 12, 16, 488, 96, 18, true, true);
+
+      ctx.font = "bold 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = `#${new THREE.Color(colorHex).getHexString()}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, 256, 64);
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.minFilter = THREE.LinearFilter;
+      const spriteMat = new THREE.SpriteMaterial({ map: texture, transparent: true });
+      const sprite = new THREE.Sprite(spriteMat);
+      sprite.scale.set(5.2, 1.3, 1);
+      return sprite;
+    }
+
+    function roundRect(ctx, x, y, width, height, radius, fill, stroke) {
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.lineTo(x + width - radius, y);
+      ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+      ctx.lineTo(x + width, y + height - radius);
+      ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+      ctx.lineTo(x + radius, y + height);
+      ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+      ctx.lineTo(x, y + radius);
+      ctx.quadraticCurveTo(x, y, x + radius, y);
+      ctx.closePath();
+      if (fill) ctx.fill();
+      if (stroke) ctx.stroke();
+    }
+
+    /* =========================================================================
+       9. CUSTOM ORBIT AND MOUSE DRAG ROTATION (No CDN OrbitControls)
+       ========================================================================= */
+    function setupCustomOrbitInteraction() {
+      const elem = threeContainer;
+
+      elem.addEventListener("mousedown", (e) => {
+        isPointerDragging = true;
+        prevPointerX = e.clientX;
+        prevPointerY = e.clientY;
+        pointerDownCoord = { x: e.clientX, y: e.clientY };
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (isPointerDragging) {
+          const deltaX = e.clientX - prevPointerX;
+          const deltaY = e.clientY - prevPointerY;
+
+          prevPointerX = e.clientX;
+          prevPointerY = e.clientY;
+
+          camTheta -= deltaX * 0.007;
+          camPhi -= deltaY * 0.007;
+          camPhi = Math.max(0.12, Math.min(Math.PI / 2 - 0.05, camPhi));
+
+          updateCameraPosition();
+        } else {
+          handleHover(e);
+        }
+      });
+
+      window.addEventListener("mouseup", (e) => {
+        if (!isPointerDragging) return;
+        isPointerDragging = false;
+
+        const dist = Math.hypot(e.clientX - pointerDownCoord.x, e.clientY - pointerDownCoord.y);
+        if (dist < 5) {
+          handleCanvasClick(e);
+        }
+      });
+
+      elem.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        camRadius = Math.max(12, Math.min(80, camRadius + e.deltaY * 0.035));
+        updateCameraPosition();
+      }, { passive: false });
+
+      elem.addEventListener("touchstart", (e) => {
+        if (e.touches.length === 1) {
+          isPointerDragging = true;
+          prevPointerX = e.touches[0].clientX;
+          prevPointerY = e.touches[0].clientY;
+          pointerDownCoord = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }
+      });
+
+      window.addEventListener("touchmove", (e) => {
+        if (!isPointerDragging || e.touches.length !== 1) return;
+        const deltaX = e.touches[0].clientX - prevPointerX;
+        const deltaY = e.touches[0].clientY - prevPointerY;
+        prevPointerX = e.touches[0].clientX;
+        prevPointerY = e.touches[0].clientY;
+
+        camTheta -= deltaX * 0.007;
+        camPhi -= deltaY * 0.007;
+        camPhi = Math.max(0.12, Math.min(Math.PI / 2 - 0.05, camPhi));
+        updateCameraPosition();
+      });
+
+      window.addEventListener("touchend", () => {
+        isPointerDragging = false;
+      });
+    }
+
+    function handleHover(e) {
+      if (!renderer || !camera) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(mouseNDC, camera);
+
+      const allMeshes = [];
+      interactiveObjects.forEach(group => {
+        group.traverse(child => {
+          if (child.isMesh || child.isLineSegments) allMeshes.push(child);
+        });
+      });
+
+      const intersects = raycaster.intersectObjects(allMeshes, false);
+      if (intersects.length > 0) {
+        let p = intersects[0].object;
+        while (p && !p.userData.type && p.parent) p = p.parent;
+        hoveredObject = p;
+      } else {
+        hoveredObject = null;
+      }
+      updateLabelVisibilities();
+    }
+
+    function handleCanvasClick(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(mouseNDC, camera);
+
+      const allMeshes = [];
+      interactiveObjects.forEach(group => {
+        group.traverse(child => {
+          if (child.isMesh || child.isLineSegments) allMeshes.push(child);
+        });
+      });
+
+      const intersects = raycaster.intersectObjects(allMeshes, false);
+
+      if (intersects.length > 0) {
+        let p = intersects[0].object;
+        while (p && !p.userData.type && p.parent) {
+          p = p.parent;
+        }
+
+        if (p && p.userData && p.userData.type) {
+          openSidebarForTarget(p.userData);
+        }
+      }
+    }
+
+    function openSidebarForTarget(userData) {
+      currentSelectedTarget = userData;
+      const sidebar = document.getElementById("details-sidebar");
+      const nameElem = document.getElementById("sidebar-room-name");
+      const subElem = document.getElementById("sidebar-room-sub");
+      const plannedElem = document.getElementById("sidebar-meta-planned");
+      const builtElem = document.getElementById("sidebar-meta-built");
+      const storeysElem = document.getElementById("sidebar-meta-storeys");
+      const statusElem = document.getElementById("sidebar-meta-status");
+      const itemsListElem = document.getElementById("sidebar-items-list");
+
+      itemsListElem.innerHTML = "";
+
+      if (userData.type === "room") {
+        const room = userData.room;
+        nameElem.textContent = room.name;
+        subElem.textContent = `Castle building (${room.plannedAgents} planned agents)`;
+        plannedElem.textContent = room.plannedAgents;
+        builtElem.textContent = userData.builtCount;
+        storeysElem.textContent = `${userData.storeys} storey${userData.storeys === 1 ? '' : 's'}`;
+        statusElem.textContent = userData.statusText;
+
+        renderSidebarItems(room.items, false);
+      } else if (userData.type === "mcp_brain") {
+        nameElem.textContent = "MCP Brain (Keep)";
+        subElem.textContent = "Central castle keep coordinator";
+        plannedElem.textContent = "1 (core keep)";
+        builtElem.textContent = (appState.mcpBrain.status === "built_tested" || appState.mcpBrain.status === "completed") ? "1" : "0";
+        storeysElem.textContent = "Fixed tower height (12.0)";
+        statusElem.textContent = getStatusLabel(appState.mcpBrain.status);
+
+        renderSidebarItems([appState.mcpBrain], false);
+      } else if (userData.type === "existing_swarm") {
+        nameElem.textContent = "Existing swarm";
+        subElem.textContent = "outside castle count (runs today)";
+        plannedElem.textContent = "9 (separate swarm)";
+        builtElem.textContent = "9";
+        storeysElem.textContent = "Pillar formation";
+        statusElem.textContent = "Built and tested (operational)";
+
+        renderSidebarItems(appState.existingSwarm.items, true);
+      }
+
+      sidebar.classList.add("open");
+      updateLabelVisibilities();
+    }
+
+    function renderSidebarItems(items, isSwarm) {
+      const container = document.getElementById("sidebar-items-list");
+      items.forEach(item => {
+        const card = document.createElement("div");
+        card.className = "item-card";
+
+        const header = document.createElement("div");
+        header.className = "item-card-header";
+
+        const name = document.createElement("span");
+        name.className = "item-card-title";
+        name.textContent = item.name;
+        header.appendChild(name);
+
+        const badge = document.createElement("span");
+        badge.className = `status-badge ${getStatusBadgeClass(item.status, isSwarm)}`;
+        badge.textContent = getStatusLabel(item.status);
+        header.appendChild(badge);
+
+        card.appendChild(header);
+
+        if (item.milestone) {
+          const m = document.createElement("div");
+          m.style.cssText = "font-size: 0.75rem; color: var(--text-muted);";
+          m.textContent = `Milestone: ${item.milestone}`;
+          card.appendChild(m);
+        }
+
+        const timestamps = document.createElement("div");
+        timestamps.className = "item-timestamps";
+        timestamps.innerHTML = `
+          <div>Built at: ${formatDisplayDateTime(item.builtAt)}</div>
+          <div>Tested at: ${formatDisplayDateTime(item.testedAt)}</div>
+        `;
+        card.appendChild(timestamps);
+
+        if (item.notes) {
+          const notes = document.createElement("div");
+          notes.className = "item-notes";
+          notes.textContent = item.notes;
+          card.appendChild(notes);
+        }
+
+        if (item.testResult) {
+          const testRes = document.createElement("div");
+          testRes.className = "item-test-result";
+          testRes.textContent = `Test: ${item.testResult}`;
+          card.appendChild(testRes);
+        }
+
+        container.appendChild(card);
+      });
+    }
+
+    document.getElementById("btn-close-sidebar").addEventListener("click", () => {
+      document.getElementById("details-sidebar").classList.remove("open");
+      currentSelectedTarget = null;
+      updateLabelVisibilities();
+    });
+
+    document.getElementById("btn-jump-tracker-from-sidebar").addEventListener("click", () => {
+      if (!currentSelectedTarget) return;
+      document.getElementById("details-sidebar").classList.remove("open");
+      switchMode("tracker");
+
+      const select = document.getElementById("filter-room-select");
+      if (currentSelectedTarget.type === "room") {
+        select.value = currentSelectedTarget.room.id;
+      } else if (currentSelectedTarget.type === "mcp_brain") {
+        select.value = "mcp_brain";
+      } else if (currentSelectedTarget.type === "existing_swarm") {
+        select.value = "existing_swarm";
+      }
+      renderTrackerTable();
+    });
+
+    // Camera preset buttons
+    document.getElementById("btn-cam-overview").addEventListener("click", () => {
+      camRadius = 48;
+      camTheta = 0.55;
+      camPhi = 0.95;
+      camTarget.set(0, 2.5, 0);
+      updateCameraPosition();
+    });
+
+    document.getElementById("btn-cam-top").addEventListener("click", () => {
+      camRadius = 54;
+      camTheta = 0.0;
+      camPhi = 0.12;
+      camTarget.set(0, 0, 0);
+      updateCameraPosition();
+    });
+
+    document.getElementById("btn-cam-keep").addEventListener("click", () => {
+      camRadius = 24;
+      camTheta = 0.4;
+      camPhi = 1.1;
+      camTarget.set(0, 8, 0);
+      updateCameraPosition();
+    });
+
+    function focusRoomByIndex(roomIdx) {
+      const numBuildings = 8;
+      const angle = Math.PI / 2 - (roomIdx / numBuildings) * Math.PI * 2;
+      const x = Math.cos(angle) * ROOM_RING_RADIUS;
+      const z = Math.sin(angle) * ROOM_RING_RADIUS;
+
+      camTarget.set(x, 2.5, z);
+      camRadius = 18;
+      camTheta = angle + 0.3;
+      camPhi = 1.05;
+      updateCameraPosition();
+
+      const room = appState.rooms[roomIdx];
+      if (room) {
+        const builtCount = room.items.filter(item => !item.isExtra && (item.status === "built_tested" || item.status === "completed")).length;
+        openSidebarForTarget({
+          type: "room",
+          room: room,
+          builtCount: builtCount,
+          storeys: Math.max(1, builtCount),
+          statusText: builtCount >= room.plannedAgents ? "Fully built and tested" : (builtCount > 0 ? "Partially built" : "Not started")
+        });
+      }
+    }
+
+    document.getElementById("btn-cam-r1").addEventListener("click", () => focusRoomByIndex(0));
+    document.getElementById("btn-cam-r2").addEventListener("click", () => focusRoomByIndex(1));
+    document.getElementById("btn-cam-r3").addEventListener("click", () => focusRoomByIndex(2));
+    document.getElementById("btn-cam-r4").addEventListener("click", () => focusRoomByIndex(3));
+    document.getElementById("btn-cam-r5").addEventListener("click", () => focusRoomByIndex(4));
+    document.getElementById("btn-cam-r6").addEventListener("click", () => focusRoomByIndex(5));
+    document.getElementById("btn-cam-r7").addEventListener("click", () => focusRoomByIndex(6));
+    document.getElementById("btn-cam-domain").addEventListener("click", () => focusRoomByIndex(7));
+
+    document.getElementById("btn-cam-swarm").addEventListener("click", () => {
+      camTarget.set(28, 2, -8);
+      camRadius = 16;
+      camTheta = -0.5;
+      camPhi = 1.05;
+      updateCameraPosition();
+      openSidebarForTarget({
+        type: "existing_swarm",
+        title: "Existing swarm",
+        sub: "outside castle count",
+        items: appState.existingSwarm.items
+      });
+    });
+
+    function onWindowResize() {
+      if (!renderer || !camera || !threeContainer) return;
+      const width = threeContainer.clientWidth;
+      const height = threeContainer.clientHeight;
+      if (width === 0 || height === 0) return;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const halo = scene.getObjectByName("keepHalo");
+      if (halo) {
+        halo.rotation.y += 0.008;
+        halo.rotation.x += 0.004;
+      }
+      const beacon = scene.getObjectByName("keepBeacon");
+      if (beacon) {
+        beacon.rotation.y -= 0.006;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    /* =========================================================================
+       10. MODE SWITCHING (3D, Timeline, Tracker)
+       ========================================================================= */
+    const modeButtons = document.querySelectorAll(".mode-btn");
+    const viewPanels = {
+      "3d": document.getElementById("view-3d"),
+      "timeline": document.getElementById("view-timeline"),
+      "tracker": document.getElementById("view-tracker")
+    };
+
+    function switchMode(targetMode) {
+      modeButtons.forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.mode === targetMode);
+      });
+
+      Object.keys(viewPanels).forEach(key => {
+        viewPanels[key].classList.toggle("active", key === targetMode);
+      });
+
+      if (targetMode === "3d") {
+        setTimeout(() => {
+          onWindowResize();
+          updateCameraPosition();
+        }, 50);
+      } else if (targetMode === "timeline") {
+        renderTimeline();
+      } else if (targetMode === "tracker") {
+        renderTrackerTable();
+      }
+    }
+
+    modeButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        switchMode(btn.dataset.mode);
+      });
+    });
+
+    /* =========================================================================
+       11. PERSISTENCE, BACKUP, EXPORT & IMPORT
+       ========================================================================= */
+    document.getElementById("btn-export-json").addEventListener("click", () => {
+      const exportData = deepClone(appState);
+      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportData, null, 2));
+      const downloadAnchor = document.createElement("a");
+      downloadAnchor.setAttribute("href", dataStr);
+      downloadAnchor.setAttribute("download", `datamate_castle_map_${new Date().toISOString().split('T')[0]}.json`);
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+      showToast("Data exported successfully with full datetime timestamps.", "success");
+    });
+
+    const fileInput = document.getElementById("file-import-input");
+    document.getElementById("btn-import-trigger").addEventListener("click", () => {
+      fileInput.value = "";
+      fileInput.click();
+    });
+
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const imported = JSON.parse(event.target.result);
+          if (!imported || !imported.rooms || !Array.isArray(imported.rooms)) {
+            throw new Error("Invalid format: rooms array missing");
+          }
+
+          appState = deepClone(SEED_DATA);
+
+          if (imported.mcpBrain) {
+            Object.assign(appState.mcpBrain, imported.mcpBrain);
+            normalizeItemFields(appState.mcpBrain);
+          }
+
+          if (imported.existingSwarm && Array.isArray(imported.existingSwarm.items)) {
+            imported.existingSwarm.items.forEach(savedItem => {
+              const target = appState.existingSwarm.items.find(i => i.id === savedItem.id);
+              if (target) {
+                Object.assign(target, savedItem);
+                normalizeItemFields(target);
+              }
+            });
+          }
+
+          if (Array.isArray(imported.rooms)) {
+            imported.rooms.forEach(savedRoom => {
+              const targetRoom = appState.rooms.find(r => r.id === savedRoom.id);
+              if (targetRoom && Array.isArray(savedRoom.items)) {
+                savedRoom.items.forEach(savedItem => {
+                  const targetItem = targetRoom.items.find(i => i.id === savedItem.id);
+                  if (targetItem) {
+                    Object.assign(targetItem, savedItem);
+                    normalizeItemFields(targetItem);
+                  }
+                });
+              }
+            });
+          }
+
+          saveState();
+          updateStatsHeader();
+          rebuildCastleScene();
+          renderTimeline();
+          renderTrackerTable();
+          showToast("Import successful: state restored with backward compatibility.", "success");
+        } catch (err) {
+          showToast("Failed to import JSON: invalid file structure.", "error");
+          console.error(err);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    document.getElementById("btn-reset-data").addEventListener("click", () => {
+      if (confirm("Reset all edits and restore initial seed data?")) {
+        localStorage.removeItem(STORAGE_KEY);
+        appState = deepClone(SEED_DATA);
+        updateStatsHeader();
+        rebuildCastleScene();
+        renderTimeline();
+        renderTrackerTable();
+        showToast("Reset completed: initial seed data loaded.", "info");
+      }
+    });
+
+    /* =========================================================================
+       12. THEME SUPPORT (prefers-color-scheme & manual override)
+       ========================================================================= */
+    const themeBtn = document.getElementById("btn-theme-toggle");
+    let currentThemeMode = "system";
+
+    function applyTheme() {
+      if (currentThemeMode === "system") {
+        document.documentElement.removeAttribute("data-theme");
+        themeBtn.textContent = "System theme";
+      } else if (currentThemeMode === "dark") {
+        document.documentElement.setAttribute("data-theme", "dark");
+        themeBtn.textContent = "Dark theme";
+      } else {
+        document.documentElement.setAttribute("data-theme", "light");
+        themeBtn.textContent = "Light theme";
+      }
+    }
+
+    themeBtn.addEventListener("click", () => {
+      if (currentThemeMode === "system") currentThemeMode = "dark";
+      else if (currentThemeMode === "dark") currentThemeMode = "light";
+      else currentThemeMode = "system";
+      applyTheme();
+    });
+
+    /* =========================================================================
+       13. INITIALIZATION
+       ========================================================================= */
+    document.addEventListener("DOMContentLoaded", () => {
+      loadState();
+      updateStatsHeader();
+      init3D();
+      renderTimeline();
+      renderTrackerTable();
+
+      document.getElementById("filter-room-select").addEventListener("change", renderTrackerTable);
+      document.getElementById("filter-status-select").addEventListener("change", renderTrackerTable);
+      document.getElementById("search-input").addEventListener("input", renderTrackerTable);
+    });
+  </script>
+</body>
+</html>

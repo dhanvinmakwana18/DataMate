@@ -1,0 +1,72 @@
+# NVIDIA NIM (Neural Inference Microservices) Kubernetes Deployment
+# Blueprint #5: Production Model Serving Architecture for DataMate
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: datamate-nemotron-nim
+  labels:
+    app: datamate-nim
+    model: nemotron-3-ultra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: datamate-nim
+  template:
+    metadata:
+      labels:
+        app: datamate-nim
+    spec:
+      containers:
+      - name: nim-container
+        image: nvcr.io/nim/nvidia/nemotron-3-ultra:latest
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: NGC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: nvidia-nim-secrets
+              key: NGC_API_KEY
+        - name: NIM_MODEL_NAME
+          value: "nvidia/nemotron-3-ultra-550b"
+        - name: NIM_SERVED_MODEL_NAME
+          value: "nemotron-3-ultra"
+        ports:
+        - containerPort: 8000
+          name: http
+        resources:
+          limits:
+            nvidia.com/gpu: 1
+            memory: 16Gi
+          requests:
+            nvidia.com/gpu: 1
+            memory: 8Gi
+        livenessProbe:
+          httpGet:
+            path: /v1/health/live
+            port: 8000
+          initialDelaySeconds: 45
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /v1/health/ready
+            port: 8000
+          initialDelaySeconds: 60
+          periodSeconds: 10
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: datamate-nim-service
+  labels:
+    app: datamate-nim
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8000
+    targetPort: 8000
+    name: http
+  selector:
+    app: datamate-nim

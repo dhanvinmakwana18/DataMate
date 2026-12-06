@@ -1,0 +1,39 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+  "permissions": [
+    {
+      "action": "*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "syntera_poc_syntera_search",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ],
+  "mcp": {
+    "timeout": {
+      "startup": 15000,
+      "catalog": 15000,
+      "execution": 30000
+    },
+    "servers": {
+      "syntera_poc": {
+        "type": "local",
+        "command": [
+          "C:/Users/TONY/AppData/Local/Programs/Python/Python314/python.exe",
+          "-u",
+          "C:/Users/TONY/Downloads/DataMate/mcp_poc/server.py"
+        ],
+        "cwd": "C:/Users/TONY/Downloads/DataMate/mcp_poc",
+        "codemode": false,
+        "environment": {
+          "PYTHONIOENCODING": "utf-8",
+          "SYNTERA_MCP_READ_ONLY": "1"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+# Vector store (chroma/lancedb) for RAG

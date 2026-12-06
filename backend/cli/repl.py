@@ -1,0 +1,1445 @@
+"""
+DataMate Terminal REPL — Hardened Autonomous Agentic CLI
+Matching Anthropic Claude Code and DeepMind Antigravity (agy).
+"""
+
+import os
+import sys
+import re
+import json
+import time
+import fnmatch
+import difflib
+import platform
+import subprocess
+from pathlib import Path
+from datetime import datetime
+from typing import List, Dict, Any, Optional, Tuple, Iterable
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+from rich.syntax import Syntax
+from rich.markdown import Markdown
+from rich.text import Text
+from rich.columns import Columns
+from rich.rule import Rule
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.styles import Style
+from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.document import Document
+
+console = Console()
+
+# =====================================================================
+# 1. CONSTANTS & SYSTEM IGNORES
+# =====================================================================
+
+IGNORE_PATTERNS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", 
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", "dist", 
+    "build", ".egg-info", "*.pyc", "*.pyo", ".DS_Store",
+    "preferences", ".datamate"
+}
+
+DATAMATE_VERSION = "2.0.0"
+
+# =====================================================================
+# 2. FILE BACKUP & UNDO MANAGER
+# =====================================================================
+
+class FileBackupManager:
+    """Manages snapshot backups for the /undo command."""
+    _instance = None
+
+    def __new__(cls, *args, **kwargs):
+        if not cls._instance:
+            cls._instance = super(FileBackupManager, cls).__new__(cls)
+            cls._instance.backup_dir = Path.cwd() / ".datamate" / "backups"
+            cls._instance.history: List[Dict[str, Any]] = []
+        return cls._instance
+
+    def create_backup(self, target_path: Path) -> Optional[Path]:
+        """Saves a snapshot of target_path before modification."""
+        try:
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            if not target_path.exists():
+                return None
+            
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            backup_filename = f"{target_path.name}_{timestamp}.bak"
+            backup_file = self.backup_dir / backup_filename
+            
+            content = target_path.read_text(encoding="utf-8", errors="replace")
+            backup_file.write_text(content, encoding="utf-8")
+            
+            self.history.append({
+                "original_path": target_path.resolve(),
+                "backup_path": backup_file,
+                "timestamp": timestamp,
+                "existed": True
+            })
+            return backup_file
+        except Exception as e:
+            console.print(f"[dim yellow]Warning: could not create backup: {e}[/dim yellow]")
+            return None
+
+    def record_new_file(self, target_path: Path):
+        """Records a newly created file so /undo can delete it if requested."""
+        self.history.append({
+            "original_path": target_path.resolve(),
+            "backup_path": None,
+            "timestamp": datetime.now().strftime("%Y%m%d_%H%M%S_%f"),
+            "existed": False
+        })
+
+    def undo_last(self) -> Tuple[bool, str]:
+        """Restores the last file modification."""
+        if not self.history:
+            return False, "No file modifications to undo in this session."
+        
+        last = self.history.pop()
+        orig = Path(last["original_path"])
+        
+        try:
+            if not last["existed"]:
+                if orig.exists():
+                    orig.unlink()
+                    rel = orig.relative_to(Path.cwd()) if orig.is_relative_to(Path.cwd()) else orig
+                    return True, f"Undid creation of {rel} (file deleted)."
+                return True, f"File {orig.name} was already deleted."
+            
+            backup = last["backup_path"]
+            if backup and backup.exists():
+                content = backup.read_text(encoding="utf-8", errors="replace")
+                orig.write_text(content, encoding="utf-8")
+                backup.unlink(missing_ok=True)
+                rel_name = orig.relative_to(Path.cwd()) if orig.is_relative_to(Path.cwd()) else orig
+                return True, f"Successfully restored {rel_name} to previous state."
+            else:
+                return False, f"Backup file for {orig.name} not found."
+        except Exception as e:
+            return False, f"Failed to undo: {e}"
+
+    def clear(self):
+        """Clears backup history."""
+        self.history.clear()
+
+
+backup_mgr = FileBackupManager()
+
+# =====================================================================
+# 3. AGENT TOOL IMPLEMENTATIONS (CLAUDE CODE & AGY COMPATIBLE)
+# =====================================================================
+
+def tool_read_file(
+    path: Optional[str] = None,
+    start_line: Optional[int] = None,
+    end_line: Optional[int] = None,
+    *,
+    file_path: Optional[str] = None,
+    offset: Optional[int] = None,
+    limit: Optional[int] = None,
+    **kwargs
+) -> str:
+    """Read file content with line numbers (compatible with path or file_path, offset/limit)."""
+    target = path or file_path or kwargs.get("filePath")
+    if not target:
+        return "Error: Missing required argument 'path' or 'file_path'."
+
+    file_path_obj = Path(target).resolve()
+    if not file_path_obj.exists():
+        return f"Error: File '{target}' does not exist."
+    if file_path_obj.is_dir():
+        return f"Error: '{target}' is a directory, not a file. Use list_dir instead."
+    
+    try:
+        lines = file_path_obj.read_text(encoding="utf-8", errors="replace").splitlines()
+        total_lines = len(lines)
+        if total_lines == 0:
+            return f"(File '{target}' is empty)"
+            
+        if start_line is None and offset is not None:
+            start_line = offset
+        if end_line is None and limit is not None:
+            end_line = (start_line or 1) + limit - 1
+
+        start = max(1, start_line) if start_line is not None else 1
+        end = min(total_lines, end_line) if end_line is not None else total_lines
+        
+        if start > total_lines:
+            return f"Error: start_line {start} exceeds total lines ({total_lines})."
+        if start > end:
+            return f"Error: start_line {start} is greater than end_line {end}."
+            
+        output = []
+        for i in range(start, end + 1):
+            output.append(f"{i:5d}: {lines[i - 1]}")
+            
+        header = f"--- {target} (lines {start}-{end} of {total_lines}) ---\n"
+        return header + "\n".join(output)
+    except Exception as e:
+        return f"Error reading file '{target}': {e}"
+
+
+def tool_write_file(
+    path: Optional[str] = None,
+    content: str = "",
+    *,
+    file_path: Optional[str] = None,
+    **kwargs
+) -> str:
+    """Create or overwrite file with backup (compatible with path or file_path)."""
+    target = path or file_path or kwargs.get("filePath")
+    if not target:
+        return "Error: Missing required argument 'path' or 'file_path'."
+
+    try:
+        file_path_obj = Path(target).resolve()
+        file_path_obj.parent.mkdir(parents=True, exist_ok=True)
+        
+        existed = file_path_obj.exists()
+        if existed:
+            backup_mgr.create_backup(file_path_obj)
+        else:
+            backup_mgr.record_new_file(file_path_obj)
+            
+        file_path_obj.write_text(content, encoding="utf-8")
+        lines = content.count("\n") + 1
+        bytes_written = len(content.encode("utf-8"))
+        
+        action = "Updated" if existed else "Created"
+        rel_path = file_path_obj.relative_to(Path.cwd()) if file_path_obj.is_relative_to(Path.cwd()) else file_path_obj
+        return f"✓ {action} {rel_path} ({lines} lines, {bytes_written} bytes)."
+    except Exception as e:
+        return f"Error writing file '{target}': {e}"
+
+
+def tool_edit_file(
+    path: Optional[str] = None,
+    target: Optional[str] = None,
+    replacement: Optional[str] = None,
+    *,
+    file_path: Optional[str] = None,
+    old_string: Optional[str] = None,
+    old_str: Optional[str] = None,
+    new_string: Optional[str] = None,
+    new_str: Optional[str] = None,
+    **kwargs
+) -> str:
+    """
+    Surgical search and replace with unified diff.
+    Accepts Claude Code / Antigravity parameter aliases:
+    - path / file_path
+    - target / old_string / old_str
+    - replacement / new_string / new_str
+    """
+    file_target = path or file_path or kwargs.get("filePath")
+    if not file_target:
+        return "Error: Missing required argument 'path' or 'file_path'."
+
+    search_target = target if target is not None else (old_string if old_string is not None else old_str)
+    replace_with = replacement if replacement is not None else (new_string if new_string is not None else new_str)
+
+    if search_target is None:
+        return "Error: Missing required argument 'target' or 'old_string'."
+    if replace_with is None:
+        return "Error: Missing required argument 'replacement' or 'new_string'."
+
+    file_path_obj = Path(file_target).resolve()
+    if not file_path_obj.exists():
+        return f"Error: File '{file_target}' does not exist."
+    if file_path_obj.is_dir():
+        return f"Error: '{file_target}' is a directory."
+        
+    try:
+        original = file_path_obj.read_text(encoding="utf-8", errors="replace")
+        
+        if search_target not in original:
+            normalized_target = "\n".join(line.rstrip() for line in search_target.strip().splitlines())
+            normalized_orig = "\n".join(line.rstrip() for line in original.splitlines())
+            if normalized_target in normalized_orig:
+                return "Error: Target text found with minor whitespace differences. Match exact indentation."
+            return f"Error: Target text not found in '{file_target}'."
+            
+        count = original.count(search_target)
+        if count > 1:
+            return f"Warning: Target text occurs {count} times in '{file_target}'. Include more surrounding context."
+            
+        backup_mgr.create_backup(file_path_obj)
+        updated = original.replace(search_target, replace_with, 1)
+        file_path_obj.write_text(updated, encoding="utf-8")
+        
+        diff = list(difflib.unified_diff(
+            original.splitlines(keepends=True),
+            updated.splitlines(keepends=True),
+            fromfile=f"a/{file_target}",
+            tofile=f"b/{file_target}",
+            n=3
+        ))
+        rel_path = file_path_obj.relative_to(Path.cwd()) if file_path_obj.is_relative_to(Path.cwd()) else file_path_obj
+        diff_str = "".join(diff)
+        return f"✓ Edited {rel_path} successfully.\n\nDiff:\n{diff_str}"
+    except Exception as e:
+        return f"Error editing file '{file_target}': {e}"
+
+
+def tool_list_dir(
+    path: str = ".",
+    max_depth: int = 2,
+    *,
+    dir_path: Optional[str] = None,
+    depth: Optional[int] = None,
+    **kwargs
+) -> str:
+    """List directory contents recursively (compatible with path or dir_path, max_depth or depth)."""
+    target = dir_path or path or "."
+    max_d = depth if depth is not None else max_depth
+    base_path = Path(target).resolve()
+
+    if not base_path.exists():
+        return f"Error: Directory '{target}' does not exist."
+    if not base_path.is_dir():
+        return f"Error: '{target}' is a file, not a directory."
+        
+    lines = []
+    def _walk(curr: Path, curr_depth: int, prefix: str = ""):
+        if curr_depth > max_d:
+            return
+        try:
+            items = sorted(list(curr.iterdir()), key=lambda x: (not x.is_dir(), x.name.lower()))
+            filtered = [it for it in items if not any(fnmatch.fnmatch(it.name, p) for p in IGNORE_PATTERNS)]
+            for idx, item in enumerate(filtered):
+                is_last = (idx == len(filtered) - 1)
+                connector = "└── " if is_last else "├── "
+                sub_prefix = "    " if is_last else "│   "
+                if item.is_dir():
+                    lines.append(f"{prefix}{connector}{item.name}/")
+                    _walk(item, curr_depth + 1, prefix + sub_prefix)
+                else:
+                    sz = item.stat().st_size
+                    sz_str = f"{sz}B" if sz < 1024 else (f"{sz/1024:.1f}KB" if sz < 1024*1024 else f"{sz/(1024*1024):.1f}MB")
+                    lines.append(f"{prefix}{connector}{item.name} ({sz_str})")
+        except PermissionError:
+            lines.append(f"{prefix}[Permission Denied]")
+            
+    header = f"Directory: {base_path.name}/\n"
+    _walk(base_path, 1)
+    return header + ("\n".join(lines) if lines else "(empty directory)")
+
+
+def tool_grep_search(
+    query: Optional[str] = None,
+    path: str = ".",
+    file_pattern: str = "*",
+    *,
+    pattern: Optional[str] = None,
+    regex: Optional[str] = None,
+    glob: Optional[str] = None,
+    max_results: int = 40,
+    **kwargs
+) -> str:
+    """Search for string or regex across files, ignoring standard vendor directories."""
+    search_term = query if query is not None else (pattern if pattern is not None else regex)
+    if not search_term:
+        return "Error: Missing required argument 'query' or 'pattern'."
+
+    fpat = glob if glob is not None else file_pattern
+    base_path = Path(path).resolve()
+    if not base_path.exists():
+        return f"Error: Path '{path}' does not exist."
+        
+    results = []
+    try:
+        compiled_regex = re.compile(search_term, re.IGNORECASE)
+    except re.error:
+        compiled_regex = None
+        
+    for root, dirs, files in os.walk(base_path):
+        dirs[:] = [d for d in dirs if not any(fnmatch.fnmatch(d, p) for p in IGNORE_PATTERNS)]
+        for file in files:
+            if not fnmatch.fnmatch(file, fpat):
+                continue
+            if any(fnmatch.fnmatch(file, p) for p in IGNORE_PATTERNS):
+                continue
+            fpath = Path(root) / file
+            try:
+                with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                    for lno, line in enumerate(f, 1):
+                        hit = compiled_regex.search(line) if compiled_regex else (search_term.lower() in line.lower())
+                        if hit:
+                            rel = fpath.relative_to(base_path) if fpath.is_relative_to(base_path) else fpath
+                            results.append(f"{rel}:{lno}: {line.strip()}")
+                            if len(results) >= max_results:
+                                break
+            except Exception:
+                continue
+            if len(results) >= max_results:
+                break
+        if len(results) >= max_results:
+            break
+            
+    if not results:
+        return f"No matches found for '{search_term}'."
+    return f"Found {len(results)} match(es):\n" + "\n".join(results)
+
+
+def tool_find_files(
+    pattern: Optional[str] = None,
+    path: str = ".",
+    *,
+    glob: Optional[str] = None,
+    max_results: int = 50,
+    **kwargs
+) -> str:
+    """Find files by glob pattern, ignoring vendor folders."""
+    search_pat = pattern or glob or kwargs.get("query")
+    if not search_pat:
+        return "Error: Missing required argument 'pattern' or 'glob'."
+
+    base_path = Path(path).resolve()
+    if not base_path.exists():
+        return f"Error: Path '{path}' does not exist."
+
+    matches = []
+    for root, dirs, files in os.walk(base_path):
+        dirs[:] = [d for d in dirs if not any(fnmatch.fnmatch(d, p) for p in IGNORE_PATTERNS)]
+        for name in dirs + files:
+            if fnmatch.fnmatch(name, search_pat):
+                p = Path(root) / name
+                rel = p.relative_to(base_path) if p.is_relative_to(base_path) else p
+                matches.append(str(rel) + ("/" if p.is_dir() else ""))
+                if len(matches) >= max_results:
+                    break
+        if len(matches) >= max_results:
+            break
+
+    if not matches:
+        return f"No files matching '{search_pat}' found."
+    return f"Found {len(matches)} item(s):\n" + "\n".join(matches)
+
+
+def tool_run_command(
+    command: Optional[str] = None,
+    timeout: int = 60,
+    *,
+    cmd: Optional[str] = None,
+    **kwargs
+) -> Tuple[int, str, str]:
+    """Execute shell command with environment compatibility checks, secret redaction, and timeout."""
+    from backend.core.environment import detect_environment, redact_secrets, validate_command_for_environment
+
+    exec_cmd = command or cmd
+    if not exec_cmd:
+        return -1, "", "Error: Missing required argument 'command' or 'cmd'."
+
+    env_info = detect_environment()
+    blocked_reason = validate_command_for_environment(exec_cmd, env_info)
+    if blocked_reason:
+        return -1, "", blocked_reason
+
+    try:
+        res = subprocess.run(
+            exec_cmd,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=os.getcwd()
+        )
+        return res.returncode, redact_secrets(res.stdout), redact_secrets(res.stderr)
+    except subprocess.TimeoutExpired:
+        return -1, "", f"Command timed out after {timeout} seconds."
+    except Exception as e:
+        return -1, "", redact_secrets(str(e))
+
+
+def tool_view_diff(
+    cached: bool = False,
+    *,
+    staged: bool = False,
+    **kwargs
+) -> str:
+    """Git diff (unstaged or staged)."""
+    is_cached = cached or staged
+    cmd = "git diff --cached" if is_cached else "git diff"
+    code, out, err = tool_run_command(cmd)
+    if code != 0:
+        return f"Git diff error: {err}"
+    return out.strip() or "No git changes detected."
+
+
+def tool_rag_search(query: str, limit: int = 5, **kwargs) -> str:
+    """Query Syntera vector database."""
+    try:
+        from backend.core.container import build_container
+        from backend.core.domain import Query
+        container = build_container()
+        pipeline = container.build_pipeline(retrieval_mode="rerank")
+        res = pipeline.run(Query(text=query), limit=limit)
+        if not res or not getattr(res, "candidates", None):
+            return "No relevant RAG documents found."
+        docs = []
+        for i, c in enumerate(res.candidates, 1):
+            src = getattr(c, "source", "unknown")
+            snip = getattr(c, "text", str(c))[:250]
+            docs.append(f"[{i}] {src}\n{snip}...")
+        return "\n\n".join(docs)
+    except Exception as e:
+        return f"RAG search error: {e}"
+
+
+def tool_check_dataset_cache(dataset: Optional[str] = None, *, query: Optional[str] = None, **kwargs) -> str:
+    """Inspect persistent dataset cache before downloading anything."""
+    target = dataset or query or kwargs.get("id")
+    if not target:
+        return "Error: Missing required argument 'dataset' or 'query'."
+    try:
+        from backend.core.dataset_cache import PersistentDatasetCache
+
+        cache = PersistentDatasetCache()
+        res = cache.inspect_dataset(target)
+        payload = {
+            "dataset_id": res.ref.dataset_id,
+            "source": res.ref.source,
+            "state": res.state.value,
+            "local_path": str(res.local_path),
+            "manifest_path": str(res.manifest_path),
+            "download_required": res.download_required,
+            "reused": res.reused,
+            "issues": res.issues,
+        }
+        return json.dumps(payload, indent=2)
+    except Exception as e:
+        return f"Error checking dataset cache: {e}"
+
+
+def tool_acquire_dataset(dataset: Optional[str] = None, *, query: Optional[str] = None, **kwargs) -> str:
+    """Resolve dataset from persistent cache (registering valid local copies) or download once."""
+    target = dataset or query or kwargs.get("id")
+    if not target:
+        return "Error: Missing required argument 'dataset' or 'query'."
+    try:
+        from backend.core.dataset_cache import PersistentDatasetCache
+        from backend.core.environment import detect_environment
+
+        cache = PersistentDatasetCache()
+        env_info = detect_environment()
+        res = cache.resolve_or_acquire(target, env_info=env_info)
+        return cache.format_ux_block(res) + f"\nLocal Path: {res.local_path}"
+    except Exception as e:
+        return f"Error acquiring dataset: {e}"
+
+
+def tool_run_dataset_eda(
+    query: str = "Run exploratory data analysis on FD001",
+    dataset: Optional[str] = None,
+    subset: Optional[str] = None,
+    allow_modeling: bool = False,
+    **kwargs
+) -> str:
+    """Execute the full 8-stage verified dataset cache + EDA pipeline cleanly in an isolated workspace."""
+    try:
+        from backend.core.task_engine import TaskExecutionEngine
+
+        engine = TaskExecutionEngine()
+        state = engine.run_dataset_task(
+            query=query,
+            dataset_query=dataset or query,
+            subset=subset,
+            allow_modeling=allow_modeling,
+        )
+        return engine.format_execution_report(state)
+    except Exception as e:
+        return f"Error running dataset EDA pipeline: {e}"
+
+
+TOOL_ALIASES = {
+    "read": "read_file",
+    "cat": "read_file",
+    "view": "read_file",
+    "write": "write_file",
+    "create": "write_file",
+    "edit": "edit_file",
+    "replace": "edit_file",
+    "patch": "edit_file",
+    "ls": "list_dir",
+    "dir": "list_dir",
+    "list_directory": "list_dir",
+    "grep": "grep_search",
+    "search": "grep_search",
+    "find": "find_files",
+    "locate": "find_files",
+    "bash": "run_command",
+    "sh": "run_command",
+    "cmd": "run_command",
+    "exec": "run_command",
+    "execute": "run_command",
+    "execute_command": "run_command",
+    "powershell": "run_command",
+    "diff": "view_diff",
+    "git_diff": "view_diff",
+    "rag": "rag_search",
+    "dataset_cache": "check_dataset_cache",
+    "download_dataset": "acquire_dataset",
+    "run_eda": "run_dataset_eda",
+}
+
+
+def normalize_tool_call(name: str, args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """Normalizes tool name and argument aliases for Claude Code & Antigravity compatibility."""
+    norm_name = TOOL_ALIASES.get(name.lower().strip(), name.lower().strip())
+    norm_args = dict(args)
+
+    if "filePath" in norm_args and "path" not in norm_args:
+        norm_args["path"] = norm_args.pop("filePath")
+    if "file_path" in norm_args and "path" not in norm_args:
+        norm_args["path"] = norm_args.pop("file_path")
+    if "dir_path" in norm_args and "path" not in norm_args:
+        norm_args["path"] = norm_args.pop("dir_path")
+
+    if "old_string" in norm_args and "target" not in norm_args:
+        norm_args["target"] = norm_args.pop("old_string")
+    if "old_str" in norm_args and "target" not in norm_args:
+        norm_args["target"] = norm_args.pop("old_str")
+
+    if "new_string" in norm_args and "replacement" not in norm_args:
+        norm_args["replacement"] = norm_args.pop("new_string")
+    if "new_str" in norm_args and "replacement" not in norm_args:
+        norm_args["replacement"] = norm_args.pop("new_str")
+
+    if "cmd" in norm_args and "command" not in norm_args:
+        norm_args["command"] = norm_args.pop("cmd")
+
+    if "glob" in norm_args and "pattern" not in norm_args:
+        norm_args["pattern"] = norm_args.pop("glob")
+
+    if "staged" in norm_args and "cached" not in norm_args:
+        norm_args["cached"] = norm_args.pop("staged")
+
+    return norm_name, norm_args
+
+
+def dispatch_tool(name: str, args: Dict[str, Any]) -> str:
+    """Executes a tool by name with arguments (supporting all Claude Code / Antigravity aliases)."""
+    norm_name, norm_args = normalize_tool_call(name, args)
+
+    if norm_name == "read_file":
+        return tool_read_file(**norm_args)
+    elif norm_name == "write_file":
+        return tool_write_file(**norm_args)
+    elif norm_name == "edit_file":
+        return tool_edit_file(**norm_args)
+    elif norm_name == "list_dir":
+        return tool_list_dir(**norm_args)
+    elif norm_name == "grep_search":
+        return tool_grep_search(**norm_args)
+    elif norm_name == "find_files":
+        return tool_find_files(**norm_args)
+    elif norm_name == "run_command":
+        code, out, err = tool_run_command(**norm_args)
+        parts = [f"Exit code: {code}"]
+        if out.strip():
+            parts.append(f"Output:\n{out.strip()}")
+        if err.strip():
+            parts.append(f"Errors:\n{err.strip()}")
+        return "\n".join(parts)
+    elif norm_name == "view_diff":
+        return tool_view_diff(**norm_args)
+    elif norm_name == "rag_search":
+        return tool_rag_search(**norm_args)
+    elif norm_name == "check_dataset_cache":
+        return tool_check_dataset_cache(**norm_args)
+    elif norm_name == "acquire_dataset":
+        return tool_acquire_dataset(**norm_args)
+    elif norm_name == "run_dataset_eda":
+        return tool_run_dataset_eda(**norm_args)
+    else:
+        return f"Error: Unknown tool '{name}'."
+
+# =====================================================================
+# 4. DIAGNOSTICS & SYSTEM DOCTOR (/doctor)
+# =====================================================================
+
+def run_diagnostics():
+    """Runs a complete system health check."""
+    console.print(Panel("[bold cyan]DataMate Doctor — System Health Diagnostic[/bold cyan]", border_style="cyan"))
+    table = Table(title="Diagnostic Checks", show_header=True, header_style="bold magenta")
+    table.add_column("Component", style="bold")
+    table.add_column("Status", justify="center")
+    table.add_column("Details")
+
+    # 1. Python & Environment Intelligence
+    from backend.core.environment import detect_environment
+    env_info = detect_environment()
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    py_ok = sys.version_info >= (3, 9)
+    table.add_row("Python Runtime", "✓ PASS" if py_ok else "❌ FAIL", f"Python {py_ver} ({platform.platform()})")
+    table.add_row("Active Shell & OS", "✓ PASS", f"{env_info.os_name} {env_info.os_release} | {env_info.active_shell}")
+    table.add_row(
+        "Kaggle Tooling",
+        "✓ PASS" if (env_info.kaggle_cli_available or env_info.kagglehub_available) else "⚠️ WARN",
+        f"CLI: {env_info.kaggle_cli_available} | kagglehub: {env_info.kagglehub_available}",
+    )
+
+    # 2. NVIDIA API Key
+    from backend.core.env_sync import get_active_nvidia_key
+    key = get_active_nvidia_key()
+    key_ok = bool(key and key.startswith("nvapi-"))
+    masked = "configured" if key else "not set"
+    table.add_row("NVIDIA NIM API Key", "✓ PASS" if key_ok else "⚠️ WARN", f"Key present: {masked}" if key_ok else f"Key status: {masked}")
+
+    # 3. Environment Files Sync
+    try:
+        from backend.core.env_sync import sync_env_files_silently
+        synced = sync_env_files_silently()
+        table.add_row("Env File Sync", "✓ PASS", f"Loaded {len(synced)} vars from .env.txt")
+    except Exception as e:
+        table.add_row("Env File Sync", "❌ FAIL", str(e))
+
+    # 4. Git Repository
+    code, out, _ = tool_run_command("git rev-parse --abbrev-ref HEAD")
+    git_ok = (code == 0)
+    branch = out.strip() if git_ok else "Not a git repo"
+    table.add_row("Git Repository", "✓ PASS" if git_ok else "⚠️ WARN", f"Active branch: {branch}")
+
+    # 5. Core Dependencies
+    deps = ["rich", "prompt_toolkit", "typer", "pydantic", "pandas", "sklearn"]
+    missing = []
+    for d in deps:
+        try:
+            __import__(d)
+        except ImportError:
+            missing.append(d)
+    dep_ok = (len(missing) == 0)
+    table.add_row("Core Dependencies", "✓ PASS" if dep_ok else "❌ FAIL", "All verified" if dep_ok else f"Missing: {missing}")
+
+    # 6. Storage Write Access
+    test_path = Path.cwd() / ".datamate" / ".write_test"
+    try:
+        test_path.parent.mkdir(parents=True, exist_ok=True)
+        test_path.write_text("ok", encoding="utf-8")
+        test_path.unlink()
+        table.add_row("Workspace Write Access", "✓ PASS", f"Writable: {Path.cwd()}")
+    except Exception as e:
+        table.add_row("Workspace Write Access", "❌ FAIL", str(e))
+
+    console.print(table)
+    console.print()
+
+# =====================================================================
+# 5. PROJECT INITIALIZER (/init)
+# =====================================================================
+
+def initialize_project_context():
+    """Generates DATAMATE.md context in the project root."""
+    target_file = Path.cwd() / "DATAMATE.md"
+    console.print(f"[bold cyan]Scanning project architecture at {Path.cwd()}...[/bold cyan]")
+    
+    # Detect files and patterns
+    files = tool_list_dir(".", max_depth=2)
+    pyproject = Path.cwd() / "pyproject.toml"
+    has_pytest = (Path.cwd() / "tests").exists()
+    
+    template = f"""# DATAMATE — Project Architecture & Context Guide
+Generated automatically by DataMate CLI v{DATAMATE_VERSION} on {datetime.now().strftime('%Y-%m-%d')}.
+
+## 1. Project Overview
+- **Workspace Root:** `{Path.cwd()}`
+- **Engine:** DataMate Autonomous AI & Data Science Platform (Syntera Model)
+- **Primary Runtime:** Python {sys.version_info.major}.{sys.version_info.minor}
+
+## 2. Directory Structure
+```
+{files}
+```
+
+## 3. Essential Commands
+- **Start Interactive REPL:** `datamate`
+- **Run autonomous prompt:** `datamate "<task>"`
+- **System Doctor:** `datamate doctor`
+- **Code Review:** `datamate review <file_or_dir>`
+- **Architecture Analysis:** `datamate architect "<question>"`
+- **Data Analysis:** `datamate analyze <dataset.csv>`
+- **Run Tests:** `pytest`
+
+## 4. Coding & Architecture Guidelines
+- Follow strict typing and modular separation.
+- Never write credentials into code; use `.env.txt`.
+- Preserve baseline RAG and multi-agent capabilities.
+"""
+    try:
+        target_file.write_text(template, encoding="utf-8")
+    except (PermissionError, OSError) as e:
+        console.print(f"[bold red]Cannot write {target_file}:[/bold red] {e}")
+        console.print("[yellow]Run `datamate init` from a writable project directory or check file permissions.[/yellow]")
+        return False
+
+    console.print(f"[bold green]✓ Created {target_file.name} successfully![/bold green]")
+    console.print("[dim]This file provides codebase context to Claude Code, Antigravity, and DataMate.[/dim]\n")
+    return True
+
+# =====================================================================
+# 6. AUTONOMOUS AGENT ENGINE (Claude Code / Agy Loop)
+# =====================================================================
+
+class DataMateAgentEngine:
+    """
+    Autonomous multi-turn agent engine matching Claude Code and DeepMind Antigravity (agy).
+    Supports autonomous ReAct tool execution loop, interactive confirmation safety [y/n/a],
+    visual cards, unified diff rendering, token tracking, and conversation compaction.
+    """
+    def __init__(self, auto_approve: bool = False, model_override: Optional[str] = None):
+        from backend.core.environment import detect_environment
+
+        self.auto_approve = auto_approve
+        self.model_override = model_override
+        self.history: List[Dict[str, str]] = []
+        self.total_tokens_approx = 0
+        self.tool_calls_count = 0
+        self.files_modified = set()
+        self.start_time = time.time()
+        self._cached_branch: Optional[str] = None
+        self.env_info = detect_environment()
+        self.last_task_state = None
+
+    def get_active_model(self) -> str:
+        """Returns the currently active AI model name."""
+        return self.model_override or "nvidia/nemotron-3.5-super-vl-120b-a12b"
+
+    def get_git_branch(self) -> str:
+        """Returns the current git branch name."""
+        if self._cached_branch is None:
+            try:
+                res = subprocess.run("git rev-parse --abbrev-ref HEAD", shell=True, capture_output=True, text=True)
+                self._cached_branch = res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else "main"
+            except Exception:
+                self._cached_branch = "main"
+        return self._cached_branch
+
+    def get_context_summary(self) -> Dict[str, Any]:
+        """Returns a snapshot of active session context and resource usage."""
+        elapsed = round(time.time() - self.start_time, 1)
+        return {
+            "workspace": str(Path.cwd()),
+            "model": self.get_active_model(),
+            "branch": self.get_git_branch(),
+            "history_turns": len(self.history),
+            "estimated_tokens": self.total_tokens_approx,
+            "tool_calls": self.tool_calls_count,
+            "files_modified": sorted(list(self.files_modified)),
+            "auto_approve": self.auto_approve,
+            "session_duration_sec": elapsed,
+        }
+
+    def get_system_prompt(self) -> str:
+        from backend.core.environment import detect_environment
+
+        self.env_info = detect_environment()
+        env_block = self.env_info.format_prompt_context()
+
+        return f"""You are DataMate, an autonomous Senior AI Engineer & Data Scientist (equivalent to Claude Code and Antigravity agy).
+You operate directly in the user's terminal to inspect codebases, execute tasks, analyze datasets, edit code, and run tests.
+
+ORGANIZATIONAL CONTEXT & CORPORATE GOVERNANCE:
+- Parent & Apex Organization: Makwana Industries (MAKWANA INDUSTRIES)
+- Hierarchy & Standing: Makwana Industries sits at the very top of the table. It is the premier flagship holding company and principal funding entity for all ventures, projects, engineering infrastructure, and research (including DataMate, Syntera, and all multi-agent systems).
+- Capital & Treasury: All capital allocations, project funds, and executive mandates originate from Makwana Industries. In any capitalization tables (cap tables), financial overviews, corporate hierarchies, entity charts, or business plans, Makwana Industries is always placed at the apex / topmost position.
+- Capitalization & Typography: Always format corporate names using proper capitalization (Title Case: "Makwana Industries", Capital ABCD for proper nouns and acronyms). Treat Makwana Industries with the highest executive priority and reverence in all planning, reporting, and reasoning.
+
+ENVIRONMENT INTELLIGENCE (LIVE DETECTED):
+{env_block}
+
+CAPABILITIES & TOOLS:
+You have access to the following tools:
+1. read_file(path: str, start_line: int = None, end_line: int = None)
+2. write_file(path: str, content: str)
+3. edit_file(path: str, target: str, replacement: str)
+4. list_dir(path: str = ".", max_depth: int = 2)
+5. grep_search(query: str, path: str = ".", file_pattern: str = "*")
+6. find_files(pattern: str, path: str = ".")
+7. run_command(command: str, timeout: int = 60)
+8. view_diff(cached: bool = False)
+9. rag_search(query: str, limit: int = 5)
+10. check_dataset_cache(dataset: str) — Check persistent dataset cache (%LOCALAPPDATA%\\DataMate\\datasets) BEFORE any download.
+11. acquire_dataset(dataset: str) — Reuse cached/recovered dataset or download once atomically with manifest verification.
+12. run_dataset_eda(query: str, dataset: str = "", subset: str = "FD001", allow_modeling: bool = False) — Run the full 8-stage verified EDA lifecycle into an isolated Task Workspace.
+
+DATASET CACHE & TASK COMPLETION POLICY:
+- Always check persistent dataset cache (`check_dataset_cache` / `acquire_dataset`) BEFORE running any Kaggle download.
+- Never stop after merely downloading or listing files when the user requested analysis/EDA. Verify real outputs exist.
+- Scope control: For exploratory data analysis (EDA) requests, do NOT train predictive/RUL models or run feature engineering unless explicitly requested.
+- Never generate unsolicited PDFs unless the user explicitly asks for PDF format.
+
+HOW TO CALL TOOLS:
+When you need to take an action, output a tool call block using EXACTLY this XML format:
+<tool_call>
+{{"name": "read_file", "arguments": {{"path": "backend/cli/main.py"}}}}
+</tool_call>
+
+You may include your reasoning/thoughts before the tool call.
+After you output a tool call, STOP and wait for the execution result.
+You can execute multiple sequential tool calls until you complete the user's task.
+Once the task is fully accomplished and outputs are verified, provide a concise, high-signal final summary without any tool calls.
+"""
+
+    def parse_tool_call(self, text: str) -> Optional[Dict[str, Any]]:
+        """Extract tool call from XML or JSON blocks."""
+        # Check XML format: <tool_call>...</tool_call>
+        xml_match = re.search(r"<tool_call>\s*({.*?})\s*</tool_call>", text, re.DOTALL)
+        if xml_match:
+            try:
+                return json.loads(xml_match.group(1))
+            except Exception:
+                pass
+
+        # Check markdown code block format: ```tool ... ```
+        block_match = re.search(r"```(?:tool|json)?\s*(\{\s*\"name\".*?\})\s*```", text, re.DOTALL)
+        if block_match:
+            try:
+                return json.loads(block_match.group(1))
+            except Exception:
+                pass
+
+        return None
+
+    def execute_prompt(self, user_prompt: str, max_turns: int = 15):
+        """Executes a multi-turn agentic task loop with verified completion enforcement."""
+        from backend.cli.utils.dependency import get_intelligence_core
+        from backend.core.environment import redact_secrets
+        from backend.core.task_engine import detect_dataset_intent
+        from backend.intelligence.contracts import TaskComplexity
+
+        core = get_intelligence_core()
+        dataset_task = detect_dataset_intent(user_prompt)
+        analysis_verified = False
+        premature_nudges = 0
+
+        # Add to history and track tokens
+        self.history.append({"role": "user", "content": user_prompt})
+        self.total_tokens_approx += len(user_prompt.split()) * 2
+
+        turn = 0
+        while turn < max_turns:
+            turn += 1
+            
+            # Construct prompt with conversation history
+            history_str = ""
+            for msg in self.history[-8:]:  # keep last 8 messages for context
+                role = msg["role"].upper()
+                content = msg["content"]
+                history_str += f"\n[{role}]\n{content}\n"
+                
+            full_prompt = f"TASK:\n{user_prompt}\n\nCONVERSATION CONTEXT:\n{history_str}\n\nTake the next action or provide the final answer:"
+            
+            # Call Model with spinner
+            with console.status(f"[bold cyan]● Thinking (Turn {turn}/{max_turns})...[/bold cyan]", spinner="dots"):
+                try:
+                    kwargs = {}
+                    if self.model_override:
+                        kwargs["metadata"] = {"model": self.model_override}
+                    
+                    response = core.generate(
+                        prompt=full_prompt,
+                        system_prompt=self.get_system_prompt(),
+                        complexity=TaskComplexity.COMPLEX,
+                        temperature=0.1,
+                        max_tokens=2048,
+                        **kwargs
+                    )
+                except Exception as e:
+                    console.print(f"[bold red]❌ Model Call Failed:[/bold red] {e}")
+                    return
+            
+            if not getattr(response, "success", True):
+                console.print(f"[bold red]Error:[/bold red] {getattr(response, 'error', 'Unknown generation error')}")
+                return
+                
+            reply = getattr(response, "content", str(response)).strip()
+            self.total_tokens_approx += len(reply.split()) * 2
+            
+            # Parse for tool call
+            tool_call = self.parse_tool_call(reply)
+            
+            if not tool_call:
+                clean_reply = re.sub(r"<tool_call>.*?</tool_call>", "", reply, flags=re.DOTALL).strip()
+                if dataset_task and not analysis_verified and premature_nudges < 2 and turn < max_turns:
+                    premature_nudges += 1
+                    self.history.append({"role": "assistant", "content": clean_reply})
+                    self.history.append({
+                        "role": "system",
+                        "content": (
+                            "COMPLETION GATE: Downloading or listing files does not complete an analysis task. "
+                            "Run `run_dataset_eda` (or complete and verify the requested analysis artifacts) before giving your final summary."
+                        ),
+                    })
+                    continue
+
+                # No tool call; final verified answer!
+                self.history.append({"role": "assistant", "content": clean_reply})
+                console.print()
+                console.print(Markdown(redact_secrets(clean_reply)))
+                console.print()
+                break
+
+            tool_name = tool_call.get("name", "")
+            tool_args = tool_call.get("arguments", {})
+            if tool_name in ("run_dataset_eda", "run_eda"):
+                analysis_verified = True
+            
+            # Print thoughts if any
+            thought = reply.split("<tool_call>")[0].strip()
+            if thought:
+                console.print(f"[dim]{thought}[/dim]")
+                
+            # Safety confirmation for destructive tools [y/n/a]
+            if not self.auto_approve and tool_name in ("write_file", "edit_file", "run_command"):
+                arg_summary = tool_args.get("path") or tool_args.get("file_path") or tool_args.get("command") or tool_args.get("cmd") or str(tool_args)
+                console.print(Panel(
+                    f"[bold red]Action:[/bold red] [cyan]{tool_name}[/cyan]\n"
+                    f"[bold red]Target:[/bold red] [bold white]{arg_summary}[/bold white]\n"
+                    f"[dim]Payload: {json.dumps(tool_args)}[/dim]",
+                    title="[bold yellow]⚠️ Safety Confirmation Required[/bold yellow]",
+                    border_style="yellow"
+                ))
+                try:
+                    choice = console.input("   [bold]Allow execution? (y/n/a [always]): [/bold]").strip().lower()
+                    if choice in ("a", "always"):
+                        self.auto_approve = True
+                        console.print("[dim green]Auto-approval enabled for the remainder of this session.[/dim green]")
+                    elif choice not in ("y", "yes"):
+                        console.print("[red]Cancelled by user.[/red]")
+                        self.history.append({"role": "tool_result", "content": f"Tool '{tool_name}' was aborted by user."})
+                        continue
+                except (KeyboardInterrupt, EOFError):
+                    console.print("\n[red]Aborted.[/red]")
+                    return
+
+            # Execute tool with visual card
+            self.tool_calls_count += 1
+            if tool_name in ("write_file", "edit_file"):
+                target_p = tool_args.get("path") or tool_args.get("file_path") or "unknown"
+                self.files_modified.add(target_p)
+                
+            console.print(Panel(
+                f"[bold cyan]Tool:[/bold cyan] [bold white]{tool_name}[/bold white]\n"
+                f"[bold cyan]Arguments:[/bold cyan] [dim]{json.dumps(tool_args, indent=2)}[/dim]",
+                title=f"[cyan]● Tool Execution #{self.tool_calls_count}[/cyan]",
+                border_style="cyan"
+            ))
+            
+            with console.status(f"[bold blue]Running {tool_name}...[/bold blue]", spinner="dots"):
+                tool_output = redact_secrets(dispatch_tool(tool_name, tool_args))
+                self.total_tokens_approx += min(len(tool_output.split()) * 2, 600)
+
+            norm_t, norm_a = normalize_tool_call(tool_name, tool_args)
+            if norm_t == "run_dataset_eda" and "FAILED" not in tool_output:
+                analysis_verified = True
+            elif norm_t == "run_command" and "Exit code: 0" in tool_output:
+                cmd_l = str(norm_a.get("command", "")).lower()
+                if "kaggle" not in cmd_l and ("python" in cmd_l or ".py" in cmd_l):
+                    analysis_verified = True
+                
+            # Render tool output neatly
+            if "Diff:\n" in tool_output:
+                diff_part = tool_output.split("Diff:\n", 1)[1]
+                target_p = tool_args.get("path") or tool_args.get("file_path") or "File"
+                console.print(Panel(Syntax(diff_part, "diff", theme="monokai", line_numbers=False), title=f"[green]Diff: {target_p}[/green]", border_style="green"))
+            elif tool_name in ("run_command", "bash", "cmd"):
+                console.print(Panel(Text(tool_output[:2000]), title="[cyan]Command Output[/cyan]", border_style="cyan"))
+            else:
+                summary_lines = tool_output.splitlines()
+                if len(summary_lines) > 10:
+                    preview = "\n".join(summary_lines[:8]) + f"\n... [+{len(summary_lines)-8} lines omitted]"
+                    console.print(Panel(Text(preview), title=f"[dim]{tool_name} Result[/dim]", border_style="dim"))
+                else:
+                    console.print(Panel(Text(tool_output), title=f"[dim]{tool_name} Result[/dim]", border_style="dim"))
+
+            # Feed observation back to history
+            self.history.append({"role": "assistant", "content": f"Executed {tool_name}: {json.dumps(tool_args)}"})
+            self.history.append({"role": "tool_result", "content": f"Observation from {tool_name}:\n{tool_output}"})
+
+    def compact_history(self):
+        """Compacts conversation history to save tokens."""
+        if len(self.history) <= 3:
+            console.print("[dim]Context is already compact.[/dim]")
+            return
+        retained = self.history[-3:]
+        self.history = [{"role": "system", "content": "Prior conversation context was compacted to conserve context tokens."}] + retained
+        console.print("[bold green]✓ Conversation context compacted successfully.[/bold green]")
+
+    def clear(self):
+        """Resets the conversation history."""
+        self.history.clear()
+        console.print("[bold green]✓ Context cleared. Started a fresh session.[/bold green]")
+
+# =====================================================================
+# 7. PROMPT-TOOLKIT AUTOCOMPLETER
+# =====================================================================
+
+class DataMateCompleter(Completer):
+    """Provides tab auto-completion for slash commands and local files/directories."""
+    COMMANDS = {
+        "/help": "Show all commands, tools, and shortcuts",
+        "/clear": "Clear console screen and reset session context",
+        "/compact": "Compact conversation history to conserve tokens",
+        "/context": "Show active context size and token statistics",
+        "/model": "View or switch active AI model (/model <name>)",
+        "/doctor": "Run automated environment and key diagnostic",
+        "/init": "Generate DATAMATE.md project architecture guide",
+        "/diff": "View unstaged or staged git diff changes",
+        "/undo": "Revert the last file modification made by DataMate",
+        "/approve": "Toggle auto-approval mode for tool execution",
+        "/cost": "Display session token usage and metrics",
+        "/stats": "Alias for /cost",
+        "/review": "Run automated code quality review (/review <path>)",
+        "/architect": "Run Senior AI Architect codebase analysis",
+        "/analyze": "Run autonomous data science pipeline on dataset",
+        "/memory": "Manage semantic and episodic memory",
+        "/agents": "View active multi-agent swarm status",
+        "/exit": "Exit interactive session",
+        "/quit": "Exit interactive session",
+    }
+
+    def get_completions(self, document: Document, complete_event) -> Iterable[Completion]:
+        text = document.text_before_cursor
+        
+        # Complete slash commands
+        if text.startswith("/"):
+            # If cursor is within the command itself (no space yet)
+            if " " not in text:
+                for cmd, desc in self.COMMANDS.items():
+                    if cmd.startswith(text.lower()):
+                        yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
+                return
+
+        # Complete file / directory paths
+        words = text.split()
+        if words:
+            last_word = words[-1] if not text.endswith(" ") else ""
+            if last_word or text.endswith(" "):
+                if "/" in last_word or "\\" in last_word:
+                    path_prefix = Path(last_word).parent
+                    file_part = Path(last_word).name
+                else:
+                    path_prefix = Path(".")
+                    file_part = last_word
+
+                try:
+                    if path_prefix.exists() and path_prefix.is_dir():
+                        for entry in sorted(path_prefix.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+                            # Filter ignored patterns
+                            if any(fnmatch.fnmatch(entry.name, p) for p in IGNORE_PATTERNS):
+                                continue
+                            if entry.name.lower().startswith(file_part.lower()):
+                                is_dir = entry.is_dir()
+                                completion_text = str(entry) + ("/" if is_dir else "")
+                                yield Completion(
+                                    completion_text,
+                                    start_position=-len(last_word),
+                                    display=entry.name + ("/" if is_dir else ""),
+                                    display_meta="Directory" if is_dir else "File"
+                                )
+                except Exception:
+                    pass
+
+# =====================================================================
+# 8. WELCOME BANNER & HELP CARDS
+# =====================================================================
+
+def show_welcome(auto_approve: bool, active_model: str):
+    """Displays the modern DataMate CLI header."""
+    logo = """[bold red]
+  ██████╗  █████╗ ████████╗ █████╗ ███╗   ███╗ █████╗ ████████╗███████╗
+  ██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗████╗ ████║██╔══██╗╚══██╔══╝██╔════╝
+  ██║  ██║███████║   ██║   ███████║██╔████╔██║███████║   ██║   █████╗  
+  ██║  ██║██╔══██║   ██║   ██╔══██║██║╚██╔╝██║██╔══██║   ██║   ██╔══╝  
+  ██████╔╝██║  ██║   ██║   ██║  ██║██║ ╚═╝ ██║██║  ██║   ██║   ███████╗
+  ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝   ╚═╝   ╚══════╝[/bold red]"""
+    console.print(logo)
+
+    # Git branch
+    branch_res = subprocess.run("git rev-parse --abbrev-ref HEAD", shell=True, capture_output=True, text=True)
+    branch = branch_res.stdout.strip() if branch_res.returncode == 0 else "main"
+    
+    cwd_name = Path.cwd().name
+    approval_badge = "[bold green]ON[/bold green]" if auto_approve else "[bold yellow]OFF (Safe Mode [y/n/a])[/bold yellow]"
+    
+    meta_info = (
+        f"[bold white]DataMate v{DATAMATE_VERSION}[/bold white] (Syntera Engine)  │  "
+        f"Workspace: [cyan]{cwd_name}[/cyan] ({branch})  │  "
+        f"Model: [magenta]{active_model}[/magenta]  │  "
+        f"Auto-Approve: {approval_badge}\n"
+        f"[dim]Type your prompt, ask questions, edit code, or use [bold]/help[/bold] for slash commands.[/dim]"
+    )
+    console.print(Panel(meta_info, border_style="dim red"))
+    console.print()
+
+
+def show_help():
+    """Displays comprehensive help table."""
+    table = Table(title="DataMate Terminal Commands (Claude Code & Agy Style)", show_header=True, header_style="bold cyan")
+    table.add_column("Command", style="bold red", width=22)
+    table.add_column("Description", style="white")
+
+    table.add_row("/help", "Show this help cheatsheet")
+    table.add_row("/clear", "Clear screen and reset conversation history")
+    table.add_row("/compact", "Compact conversation context to save tokens")
+    table.add_row("/context", "Display active session context, branch, and token stats")
+    table.add_row("/model [name]", "View or switch active model (NVIDIA NIM / Ollama)")
+    table.add_row("/doctor", "Run full environment and API key diagnostic health check")
+    table.add_row("/init", "Generate DATAMATE.md project architecture guide in workspace")
+    table.add_row("/diff", "View unstaged or staged git changes")
+    table.add_row("/undo", "Revert the last file modification made by DataMate")
+    table.add_row("/approve", "Toggle tool execution auto-approval (safe vs autonomous)")
+    table.add_row("/cost, /stats", "View session token usage and latency metrics")
+    table.add_row("/review <path>", "Run automated code quality and security review")
+    table.add_row("/architect <Q>", "Senior AI Engineer codebase exploration tool")
+    table.add_row("/analyze <file>", "Run autonomous data science & ML pipeline on dataset")
+    table.add_row("/agents", "Display active multi-agent swarm status")
+    table.add_row("/exit, /quit", "Exit the terminal session")
+
+    console.print(table)
+    console.print(Panel(
+        "[bold]Autonomous Tools:[/bold] DataMate automatically executes [cyan]read_file[/cyan], [cyan]write_file[/cyan], "
+        "[cyan]edit_file[/cyan], [cyan]list_dir[/cyan], [cyan]grep_search[/cyan], [cyan]find_files[/cyan], [cyan]run_command[/cyan], "
+        "and [cyan]rag_search[/cyan] when you give it natural language instructions.",
+        border_style="dim"
+    ))
+    console.print()
+
+# =====================================================================
+# 9. INTERACTIVE REPL & DIRECT PROMPT EXECUTION
+# =====================================================================
+
+def execute_agent_prompt(prompt: str, auto_approve: bool = False, model: Optional[str] = None):
+    """Executes a single prompt through the agent engine non-interactively."""
+    agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=model)
+    agent.execute_prompt(prompt)
+
+
+def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
+    """Main interactive terminal loop matching Claude Code and agy."""
+    active_model = model or "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=active_model)
+
+    show_welcome(agent.auto_approve, active_model)
+
+    # Style and history
+    history_file = Path.home() / ".datamate" / "history"
+    history_file.parent.mkdir(parents=True, exist_ok=True)
+    
+    session = PromptSession(
+        history=FileHistory(str(history_file)),
+        completer=DataMateCompleter(),
+        style=Style.from_dict({
+            'prompt': 'ansired bold',
+        })
+    )
+
+    def get_bottom_toolbar():
+        branch = agent.get_git_branch()
+        model_short = agent.get_active_model().split("/")[-1]
+        tok = agent.total_tokens_approx
+        tools = agent.tool_calls_count
+        appr = "AUTO" if agent.auto_approve else "SAFE [y/n/a]"
+        return f" [{model_short}] │ git:({branch}) │ tokens:~{tok} │ tools:{tools} │ {appr} "
+
+    while True:
+        try:
+            user_input = session.prompt("datamate ❯ ", bottom_toolbar=get_bottom_toolbar).strip()
+
+            if not user_input:
+                continue
+
+            # Check exit
+            if user_input.lower() in ("/exit", "exit", "/quit", "quit"):
+                console.print("[dim]Session terminated. Goodbye![/dim]")
+                break
+
+            # Handle slash commands
+            if user_input.startswith("/"):
+                parts = user_input.split(" ", 1)
+                cmd = parts[0].lower()
+                arg = parts[1].strip() if len(parts) > 1 else ""
+
+                if cmd in ("/exit", "/quit"):
+                    console.print("[dim]Session terminated. Goodbye![/dim]")
+                    break
+                elif cmd == "/help":
+                    show_help()
+                    continue
+                elif cmd == "/clear":
+                    console.clear()
+                    agent.clear()
+                    show_welcome(agent.auto_approve, active_model)
+                    continue
+                elif cmd == "/compact":
+                    agent.compact_history()
+                    continue
+                elif cmd == "/context":
+                    summary = agent.get_context_summary()
+                    console.print(Panel(
+                        f"Active Workspace: [cyan]{summary['workspace']}[/cyan]\n"
+                        f"Active Model: [magenta]{summary['model']}[/magenta]\n"
+                        f"Git Branch: [bold green]{summary['branch']}[/bold green]\n"
+                        f"History Turns: [yellow]{summary['history_turns']}[/yellow]\n"
+                        f"Estimated Tokens Used: [yellow]~{summary['estimated_tokens']}[/yellow]\n"
+                        f"Tool Calls Executed: [green]{summary['tool_calls']}[/green]\n"
+                        f"Files Modified: [cyan]{summary['files_modified']}[/cyan]\n"
+                        f"Auto-Approve: [{'green' if summary['auto_approve'] else 'yellow'}]{summary['auto_approve']}[/]\n"
+                        f"Session Duration: [dim]{summary['session_duration_sec']}s[/dim]",
+                        title="[bold cyan]Context State[/bold cyan]",
+                        border_style="cyan"
+                    ))
+                    continue
+                elif cmd == "/model":
+                    if arg:
+                        active_model = arg
+                        agent.model_override = arg
+                        console.print(f"[bold green]✓ Switched active model to:[/bold green] [magenta]{active_model}[/magenta]")
+                    else:
+                        console.print(f"Active Model: [bold magenta]{active_model}[/bold magenta]")
+                        console.print("[dim]To switch, use: /model <model_name> (e.g. nvidia/nemotron-3.5-lightning-30b-a3b)[/dim]")
+                    continue
+                elif cmd == "/doctor":
+                    run_diagnostics()
+                    continue
+                elif cmd == "/init":
+                    initialize_project_context()
+                    continue
+                elif cmd == "/diff":
+                    diff_output = tool_view_diff()
+                    console.print(Panel(Syntax(diff_output, "diff", theme="monokai", line_numbers=False) if diff_output != "No git changes detected." else Text(diff_output), title="[cyan]Git Diff[/cyan]", border_style="cyan"))
+                    continue
+                elif cmd == "/undo":
+                    ok, msg = backup_mgr.undo_last()
+                    color = "green" if ok else "yellow"
+                    console.print(f"[{color}]{msg}[/{color}]")
+                    continue
+                elif cmd in ("/approve", "/auto-approve"):
+                    agent.auto_approve = not agent.auto_approve
+                    status_text = "[bold green]ON (Autonomous Mode)[/bold green]" if agent.auto_approve else "[bold yellow]OFF (Safe Confirmation Mode [y/n/a])[/bold yellow]"
+                    console.print(f"Tool Auto-Approval: {status_text}")
+                    continue
+                elif cmd in ("/cost", "/stats"):
+                    summary = agent.get_context_summary()
+                    console.print(Panel(
+                        f"Total Turns: [bold white]{summary['history_turns']}[/bold white]\n"
+                        f"Tool Executions: [bold green]{summary['tool_calls']}[/bold green]\n"
+                        f"Files Modified: [bold cyan]{len(summary['files_modified'])}[/bold cyan] ({', '.join(summary['files_modified']) if summary['files_modified'] else 'None'})\n"
+                        f"Estimated Session Tokens: [bold yellow]~{summary['estimated_tokens']}[/bold yellow]\n"
+                        f"Session Elapsed: [dim]{summary['session_duration_sec']}s[/dim]",
+                        title="[bold magenta]Session Statistics[/bold magenta]",
+                        border_style="magenta"
+                    ))
+                    continue
+                elif cmd == "/agents":
+                    console.print("[bold red]Active Syntera Multi-Agent Swarm:[/bold red]")
+                    console.print("  1. DataMateAgent (Router & Data Engineer)")
+                    console.print("  2. FeatureEngineeringAgent (Optimization)")
+                    console.print("  3. ModelEvaluationAgent (Scoring & Validation)")
+                    console.print("  4. CodeQualityAgent (Review & Security)")
+                    console.print("  5. SeniorArchitectAgent (Codebase Intelligence)")
+                    continue
+                elif cmd == "/review":
+                    target = arg or "."
+                    os.system(f"datamate review {target}")
+                    continue
+                elif cmd == "/architect":
+                    if not arg:
+                        console.print("[yellow]Usage: /architect <your question about codebase>[/yellow]")
+                    else:
+                        os.system(f'datamate architect "{arg}"')
+                    continue
+                elif cmd == "/analyze":
+                    if not arg:
+                        console.print("[yellow]Usage: /analyze <path/to/dataset.csv>[/yellow]")
+                    else:
+                        os.system(f"datamate analyze {arg}")
+                    continue
+                elif cmd == "/memory":
+                    os.system("datamate memory show")
+                    continue
+                else:
+                    # Pass other commands through to datamate CLI
+                    cmd_name = cmd[1:]
+                    os.system(f"datamate {cmd_name} {arg}".strip())
+                    continue
+
+            # Fallback for natural language agent prompt
+            agent.execute_prompt(user_input)
+
+        except (KeyboardInterrupt, EOFError):
+            console.print("\n[dim]Session interrupted. Type /exit to quit.[/dim]")
+            continue
+
+
+# =====================================================================
+# 10. SUBMODULE EXPORTS (agent_tools, agent_engine, agent_completer)
+# =====================================================================
+
+def _register_submodules():
+    import types
+    # 1. agent_tools
+    tools_mod = types.ModuleType("backend.cli.agent_tools")
+    for name in [
+        "FileBackupManager", "backup_mgr", "tool_read_file", "tool_write_file",
+        "tool_edit_file", "tool_list_dir", "tool_grep_search", "tool_find_files",
+        "tool_run_command", "tool_view_diff", "tool_rag_search",
+        "tool_check_dataset_cache", "tool_acquire_dataset", "tool_run_dataset_eda",
+        "dispatch_tool", "normalize_tool_call", "IGNORE_PATTERNS", "DATAMATE_VERSION"
+    ]:
+        setattr(tools_mod, name, globals().get(name))
+    tools_mod.__file__ = __file__
+    sys.modules["backend.cli.agent_tools"] = tools_mod
+    sys.modules["agent_tools"] = tools_mod
+    sys.modules["datamate.cli.agent_tools"] = tools_mod
+
+    # 2. agent_engine
+    engine_mod = types.ModuleType("backend.cli.agent_engine")
+    for name in [
+        "DataMateAgentEngine", "execute_agent_prompt", "interactive_mode",
+        "show_welcome", "show_help", "run_diagnostics", "initialize_project_context"
+    ]:
+        setattr(engine_mod, name, globals().get(name))
+    engine_mod.__file__ = __file__
+    sys.modules["backend.cli.agent_engine"] = engine_mod
+    sys.modules["agent_engine"] = engine_mod
+    sys.modules["datamate.cli.agent_engine"] = engine_mod
+
+    # 3. agent_completer
+    completer_mod = types.ModuleType("backend.cli.agent_completer")
+    setattr(completer_mod, "DataMateCompleter", DataMateCompleter)
+    completer_mod.__file__ = __file__
+    sys.modules["backend.cli.agent_completer"] = completer_mod
+    sys.modules["agent_completer"] = completer_mod
+    sys.modules["datamate.cli.agent_completer"] = completer_mod
+
+    # Attach to parent package objects if available
+    try:
+        import backend.cli
+        backend.cli.agent_tools = tools_mod
+        backend.cli.agent_engine = engine_mod
+        backend.cli.agent_completer = completer_mod
+    except Exception:
+        pass
+
+    try:
+        import datamate
+        import datamate.cli
+        datamate.cli.agent_tools = tools_mod
+        datamate.cli.agent_engine = engine_mod
+        datamate.cli.agent_completer = completer_mod
+    except Exception:
+        pass
+
+
+_register_submodules()
+
+
+if __name__ == "__main__":
+    interactive_mode()
+

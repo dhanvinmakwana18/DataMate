@@ -1,0 +1,75 @@
+﻿# DataMate Repository .gitignore
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+
+# Pytest cache
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# DataMate runtime/state (includes .datamate/cache/)
+.datamate/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs (all)
+logs/
+production_logs/
+*.log
+pytest_output.txt
+pytestdebug.log
+
+# Environment files / secrets (never commit credentials)
+.env
+.env.*
+*.env
+!.env.example
+.local_github_tokens_vault
+*.pem
+*.key
+*.ppk
+id_rsa*
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Vector store / index data
+data/qdrant/
+
+# Model weights & cached artifacts
+*.gguf
+*.parquet
+
+# Node (in case frontend deps are ever installed)
+node_modules/
+
+# User-data / generated artifacts (excluded per repo hygiene review)
+artifacts/uploads/
+datamate/reports/images/
+outputs/
+bm25_index.pkl
+docs/encyclopedia/_verify_tmp/
+sync_api_key.bat
+repair_environment.bat
+nemotron_india_personas.csv
+mcp_poc/baseline_hashes.json

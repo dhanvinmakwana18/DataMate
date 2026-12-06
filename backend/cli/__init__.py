@@ -1,0 +1,43 @@
+"""DataMate CLI Package"""
+from backend.cli import repl
+from backend.cli.repl import (
+    DataMateAgentEngine,
+    DataMateCompleter,
+    FileBackupManager,
+    backup_mgr,
+    dispatch_tool,
+    tool_read_file,
+    tool_write_file,
+    tool_edit_file,
+    tool_list_dir,
+    tool_grep_search,
+    tool_find_files,
+    tool_run_command,
+    tool_view_diff,
+    tool_rag_search,
+    run_diagnostics,
+    initialize_project_context,
+    interactive_mode,
+    execute_agent_prompt,
+)
+
+__all__ = [
+    "DataMateAgentEngine",
+    "DataMateCompleter",
+    "FileBackupManager",
+    "backup_mgr",
+    "dispatch_tool",
+    "tool_read_file",
+    "tool_write_file",
+    "tool_edit_file",
+    "tool_list_dir",
+    "tool_grep_search",
+    "tool_find_files",
+    "tool_run_command",
+    "tool_view_diff",
+    "tool_rag_search",
+    "run_diagnostics",
+    "initialize_project_context",
+    "interactive_mode",
+    "execute_agent_prompt",
+]
