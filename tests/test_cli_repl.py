@@ -1,4 +1,4 @@
-"""
+﻿"""
 Unit tests for DataMate Terminal REPL, Agent Engine, and Tools
 (Claude Code & Antigravity agy parity).
 """
@@ -395,4 +395,69 @@ def test_file_backup_manager_edge_cases(tmp_path):
     assert ok_undo
     assert "deleted" in msg_undo
     assert not new_f.exists()
+
+
+
+def test_completer_ignores_plain_sentences():
+    c = DataMateCompleter()
+    for text in ["analyze my data ", "hello world", "hello world ", "what is 2+2", "list everything here please"]:
+        doc = Document(text=text, cursor_position=len(text))
+        assert list(c.get_completions(doc, None)) == [], f"expected no completions for {text!r}"
+
+
+def test_completer_at_trigger_lists_and_filters_paths(tmp_path, monkeypatch):
+    (tmp_path / "dataset_a.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "dataset_b.png").write_text("x", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    monkeypatch.chdir(tmp_path)
+    c = DataMateCompleter()
+
+    doc = Document(text="read @dat", cursor_position=len("read @dat"))
+    texts = [x.text for x in c.get_completions(doc, None)]
+    assert "dataset_a.csv" in texts and "dataset_b.png" in texts
+    assert "docs/" not in texts
+
+    # Bare "@" lists everything in the current directory (dirs first)
+    doc = Document(text="read @", cursor_position=len("read @"))
+    texts = [x.text for x in c.get_completions(doc, None)]
+    assert "docs/" in texts and "dataset_a.csv" in texts
+    assert texts[0] == "docs/"  # directories sort first
+
+
+def test_completer_at_trigger_subdirectory(tmp_path, monkeypatch):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "target.txt").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    c = DataMateCompleter()
+    doc = Document(text="open @sub/tar", cursor_position=len("open @sub/tar"))
+    texts = [x.text for x in c.get_completions(doc, None)]
+    assert texts == ["sub/target.txt"]
+
+
+def test_completer_open_command_trigger(tmp_path, monkeypatch):
+    (tmp_path / "notes.md").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    c = DataMateCompleter()
+    doc = Document(text="/open ", cursor_position=len("/open "))
+    texts = [x.text for x in c.get_completions(doc, None)]
+    assert "notes.md" in texts
+    doc = Document(text="/open xyz", cursor_position=len("/open xyz"))
+    assert list(c.get_completions(doc, None)) == []
+
+
+def test_completer_slash_commands_line_start_only():
+    c = DataMateCompleter()
+    # mid-sentence slash yields nothing
+    doc = Document(text="please /help me", cursor_position=len("please /help me"))
+    assert list(c.get_completions(doc, None)) == []
+    # line starting with slash still completes commands
+    doc = Document(text="/do", cursor_position=3)
+    assert "/doctor" in [x.text for x in c.get_completions(doc, None)]
+
+
+def test_completer_email_like_at_not_triggered():
+    c = DataMateCompleter()
+    doc = Document(text="mail bob@example.com", cursor_position=len("mail bob@example.com"))
+    assert list(c.get_completions(doc, None)) == []
 

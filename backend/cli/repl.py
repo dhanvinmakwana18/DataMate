@@ -1103,47 +1103,71 @@ class DataMateCompleter(Completer):
         "/quit": "Exit interactive session",
     }
 
+    # Path completion triggers: an "@file" token anywhere on the line, or the
+    # "/open " command prefix. Nothing else opens the file menu.
+    _AT_TOKEN = re.compile(r"(?:^|\s)@([^\s]*)$")
+    _OPEN_CMD = re.compile(r"^/open\s+(\S*)$", re.IGNORECASE)
+
+    @classmethod
+    def _path_prefix(cls, text: str) -> Optional[str]:
+        """Return the path fragment to complete, or None if not in a path context."""
+        at_match = cls._AT_TOKEN.search(text)
+        if at_match:
+            return at_match.group(1)
+        open_match = cls._OPEN_CMD.match(text)
+        if open_match:
+            return open_match.group(1)
+        return None
+
+    @staticmethod
+    def _split_prefix(prefix: str):
+        """Split a typed path fragment into (directory_part_ending_with_sep_or_dot, name_fragment)."""
+        if prefix.endswith(("/", "\\")):
+            return prefix, ""
+        idx = max(prefix.rfind("/"), prefix.rfind("\\"))
+        if idx >= 0:
+            return prefix[: idx + 1], prefix[idx + 1:]
+        return ".", prefix
+
     def get_completions(self, document: Document, complete_event) -> Iterable[Completion]:
         text = document.text_before_cursor
-        
-        # Complete slash commands
-        if text.startswith("/"):
-            # If cursor is within the command itself (no space yet)
-            if " " not in text:
-                for cmd, desc in self.COMMANDS.items():
-                    if cmd.startswith(text.lower()):
-                        yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
+
+        # 1) Slash commands — only when the line starts with "/" and the cursor
+        #    is still inside the command word (nothing typed after the space).
+        if text.startswith("/") and " " not in text:
+            for cmd, desc in self.COMMANDS.items():
+                if cmd.startswith(text.lower()):
+                    yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
+            return
+
+        # 2) Path completion — only after "@" or after "/open ".
+        prefix = self._path_prefix(text)
+        if prefix is None:
+            return
+
+        dir_part, name_part = self._split_prefix(prefix)
+        start_position = -len(prefix)
+        try:
+            base = Path(dir_part)
+            if not (base.exists() and base.is_dir()):
                 return
-
-        # Complete file / directory paths
-        words = text.split()
-        if words:
-            last_word = words[-1] if not text.endswith(" ") else ""
-            if last_word or text.endswith(" "):
-                if "/" in last_word or "\\" in last_word:
-                    path_prefix = Path(last_word).parent
-                    file_part = Path(last_word).name
-                else:
-                    path_prefix = Path(".")
-                    file_part = last_word
-
-                try:
-                    if path_prefix.exists() and path_prefix.is_dir():
-                        for entry in sorted(path_prefix.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
-                            # Filter ignored patterns
-                            if any(fnmatch.fnmatch(entry.name, p) for p in IGNORE_PATTERNS):
-                                continue
-                            if entry.name.lower().startswith(file_part.lower()):
-                                is_dir = entry.is_dir()
-                                completion_text = str(entry) + ("/" if is_dir else "")
-                                yield Completion(
-                                    completion_text,
-                                    start_position=-len(last_word),
-                                    display=entry.name + ("/" if is_dir else ""),
-                                    display_meta="Directory" if is_dir else "File"
-                                )
-                except Exception:
-                    pass
+            entries = sorted(base.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            for entry in entries:
+                # Filter ignored patterns
+                if any(fnmatch.fnmatch(entry.name, p) for p in IGNORE_PATTERNS):
+                    continue
+                if entry.name.lower().startswith(name_part.lower()):
+                    is_dir = entry.is_dir()
+                    joined = (dir_part.rstrip("/\\") + "/" + entry.name) if prefix and dir_part != "." else entry.name
+                    completion_text = joined + ("/" if is_dir else "")
+                    yield Completion(
+                        completion_text,
+                        start_position=start_position,
+                        display=entry.name + ("/" if is_dir else ""),
+                        display_meta="Directory" if is_dir else "File"
+                    )
+        except Exception:
+            return
 
 # =====================================================================
 # 8. WELCOME BANNER & HELP CARDS
