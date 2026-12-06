@@ -491,3 +491,14 @@ def test_home_workspace_warning_predicate(tmp_path, monkeypatch):
     elsewhere.mkdir()
     assert repl._home_workspace_warning(elsewhere) is None
     assert repl._home_workspace_warning(tmp_path) is not None
+
+
+def test_obsidian_style_dict_has_no_light_grays():
+    import backend.cli.repl as repl
+    d = repl.OBSIDIAN_STYLE_DICT
+    assert "completion-menu" in d
+    assert "bottom-toolbar" in d
+    forbidden = ("white", "lightgray", "lightgrey", "#ccc", "#ddd", "#eee", "#fff")
+    for key, value in d.items():
+        low = value.lower()
+        assert not any(f in low for f in forbidden), (key, value)

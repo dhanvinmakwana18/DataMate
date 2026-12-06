@@ -46,6 +46,26 @@ IGNORE_PATTERNS = {
 
 DATAMATE_VERSION = "2.0.0"
 
+# Obsidian theme — dark background, one red accent, no light grays
+OBSIDIAN_BG = "#0B0B0F"        # terminal background
+OBSIDIAN_TEXT = "#C8C8D0"      # primary text (muted off-white)
+OBSIDIAN_MUTED = "#8E8E99"     # secondary text
+OBSIDIAN_FAINT = "#55555F"     # separators
+OBSIDIAN_PANEL = "#16161D"     # selected row background
+OBSIDIAN_ACCENT = "ansired"    # the single accent, matches banner/prompt red
+
+OBSIDIAN_STYLE_DICT = {
+    "prompt": "ansired bold",
+    "completion-menu": f"bg:{OBSIDIAN_BG} {OBSIDIAN_TEXT}",
+    "completion-menu.completion": f"bg:{OBSIDIAN_BG} {OBSIDIAN_TEXT}",
+    "completion-menu.completion.current": f"bg:{OBSIDIAN_PANEL} bold {OBSIDIAN_ACCENT}",
+    "completion-menu.meta": f"bg:{OBSIDIAN_BG} {OBSIDIAN_MUTED}",
+    "completion-menu.meta.current": f"bg:{OBSIDIAN_PANEL} {OBSIDIAN_MUTED}",
+    "scrollbar.background": f"bg:{OBSIDIAN_BG}",
+    "scrollbar.button": "bg:#23232C",
+    "bottom-toolbar": f"bg:{OBSIDIAN_BG} {OBSIDIAN_MUTED}",
+}
+
 # =====================================================================
 # 2. FILE BACKUP & UNDO MANAGER
 # =====================================================================
@@ -1280,9 +1300,7 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     session = PromptSession(
         history=FileHistory(str(history_file)),
         completer=DataMateCompleter(),
-        style=Style.from_dict({
-            'prompt': 'ansired bold',
-        })
+        style=Style.from_dict(OBSIDIAN_STYLE_DICT),
     )
 
     def get_bottom_toolbar():
@@ -1291,7 +1309,21 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
         tok = agent.total_tokens_approx
         tools = agent.tool_calls_count
         appr = "AUTO" if agent.auto_approve else "SAFE [y/n/a]"
-        return f" [{model_short}] │ git:({branch}) │ tokens:~{tok} │ tools:{tools} │ {appr} "
+        base = f"bg:{OBSIDIAN_BG} {OBSIDIAN_MUTED}"
+        sep = f"bg:{OBSIDIAN_BG} {OBSIDIAN_FAINT}"
+        accent = f"bg:{OBSIDIAN_BG} bold {OBSIDIAN_ACCENT}"
+        return [
+            (base, f" [{model_short}] "),
+            (sep, "│ "),
+            (base, f"git:({branch}) "),
+            (sep, "│ "),
+            (base, f"tokens:~{tok} "),
+            (sep, "│ "),
+            (base, f"tools:{tools} "),
+            (sep, "│ "),
+            (accent, appr),
+            (base, " "),
+        ]
 
     while True:
         try:
