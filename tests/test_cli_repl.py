@@ -461,3 +461,19 @@ def test_completer_email_like_at_not_triggered():
     doc = Document(text="mail bob@example.com", cursor_position=len("mail bob@example.com"))
     assert list(c.get_completions(doc, None)) == []
 
+
+
+def test_open_command_registered_and_completable():
+    c = DataMateCompleter()
+    assert "/open" in c.COMMANDS
+    doc = Document(text="/op", cursor_position=3)
+    assert "/open" in [x.text for x in c.get_completions(doc, None)]
+
+
+def test_open_reads_first_40_lines(tmp_path):
+    f = tmp_path / "big.txt"
+    f.write_text("\n".join(f"line{i}" for i in range(1, 101)), encoding="utf-8")
+    out = tool_read_file(path=str(f), start_line=1, limit=40)
+    assert "line1" in out
+    assert "line40" in out
+    assert "line41" not in out

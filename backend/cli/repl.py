@@ -1083,6 +1083,7 @@ class DataMateCompleter(Completer):
     """Provides tab auto-completion for slash commands and local files/directories."""
     COMMANDS = {
         "/help": "Show all commands, tools, and shortcuts",
+        "/open": "Print the first 40 lines of a file (/open <path>)",
         "/clear": "Clear console screen and reset session context",
         "/compact": "Compact conversation history to conserve tokens",
         "/context": "Show active context size and token statistics",
@@ -1209,6 +1210,7 @@ def show_help():
     table.add_column("Description", style="white")
 
     table.add_row("/help", "Show this help cheatsheet")
+    table.add_row("/open <path>", "Print the first 40 lines of a file")
     table.add_row("/clear", "Clear screen and reset conversation history")
     table.add_row("/compact", "Compact conversation context to save tokens")
     table.add_row("/context", "Display active session context, branch, and token stats")
@@ -1294,6 +1296,16 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     break
                 elif cmd == "/help":
                     show_help()
+                    continue
+                elif cmd == "/open":
+                    if not arg:
+                        console.print("[yellow]Usage: /open <path>[/yellow]")
+                        continue
+                    out = tool_read_file(path=arg, start_line=1, limit=40)
+                    if out.startswith("Error"):
+                        console.print(f"[red]{out}[/red]")
+                    else:
+                        console.print(Panel(Text(out), title=f"[dim]{arg} (first 40 lines)[/dim]", border_style="dim"))
                     continue
                 elif cmd == "/clear":
                     console.clear()
