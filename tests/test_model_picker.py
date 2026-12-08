@@ -1,0 +1,71 @@
+"""Tests for the interactive /model picker helpers (network is mocked)."""
+
+import json
+
+import pytest
+
+from backend.cli import onboarding
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(onboarding.Path, "home", lambda: tmp_path)
+    yield tmp_path
+
+
+def test_fallback_catalog_is_32_models_and_unique():
+    assert len(onboarding.FALLBACK_NIM_MODELS) == 32
+    assert len(set(onboarding.FALLBACK_NIM_MODELS)) == 32
+    assert onboarding.DEFAULT_MODEL in onboarding.FALLBACK_NIM_MODELS
+
+
+def test_available_models_uses_fallback_when_offline(monkeypatch):
+    monkeypatch.setattr(onboarding, "fetch_nim_models", lambda timeout=8.0: None)
+    models = onboarding.available_models()
+    assert models == onboarding.FALLBACK_NIM_MODELS
+
+
+def test_available_models_prefers_live_catalog(monkeypatch):
+    monkeypatch.setattr(onboarding, "fetch_nim_models",
+                        lambda timeout=8.0: ["b/model", "a/model"])
+    assert onboarding.available_models() == ["b/model", "a/model"]
+
+
+def test_ordering_current_first_then_recents_then_rest(monkeypatch):
+    monkeypatch.setattr(onboarding, "available_models",
+                        lambda: ["a", "b", "cur", "z", "y"])
+    onboarding.save_state({"theme": "obsidian", "model": "cur", "recent_models": ["z", "b"], "onboarded": True})
+    ordered = onboarding.ordered_model_list("cur")
+    assert ordered[0] == "cur"
+    assert ordered[1:3] == ["z", "b"]      # recents keep their order
+    assert ordered[3:] == sorted(["a", "y"])  # remainder alphabetical
+
+
+def test_note_model_used_persists_and_marks_recent(monkeypatch):
+    monkeypatch.setattr(onboarding, "available_models", lambda: ["m1", "m2", "m3"])
+    onboarding.note_model_used("m2")
+    st = onboarding.load_state()
+    assert st["model"] == "m2"
+    assert st["recent_models"][0] == "m2"
+    assert st["onboarded"] is True
+    onboarding.note_model_used("m3")
+    st = onboarding.load_state()
+    assert st["recent_models"][:2] == ["m3", "m2"]
+
+
+def test_state_roundtrip_and_missing_file(isolated_home):
+    missing = isolated_home / ".datamate" / "onboarding.json"
+    assert not missing.exists()
+    st = onboarding.load_state()
+    assert st["onboarded"] is False
+    assert st["theme"] == "obsidian"
+    onboarding.save_state({"theme": "ansi", "model": "x/y", "onboarded": True})
+    st = onboarding.load_state()
+    assert st["theme"] == "ansi" and st["model"] == "x/y" and st["onboarded"] is True
+
+
+def test_picker_dialog_importable():
+    # radiolist_dialog cannot be constructed without a live console,
+    # so we only assert the import path used by select_model_interactive().
+    from prompt_toolkit.shortcuts.dialogs import radiolist_dialog
+    assert callable(radiolist_dialog)

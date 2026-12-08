@@ -31,6 +31,8 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 
+from backend.cli.onboarding import load_state, note_model_used, select_model_interactive
+
 console = Console()
 
 # =====================================================================
@@ -1107,7 +1109,7 @@ class DataMateCompleter(Completer):
         "/clear": "Clear console screen and reset session context",
         "/compact": "Compact conversation history to conserve tokens",
         "/context": "Show active context size and token statistics",
-        "/model": "View or switch active AI model (/model <name>)",
+        "/model": "Open the interactive model picker, or set directly (/model <name>)",
         "/doctor": "Run automated environment and key diagnostic",
         "/init": "Generate DATAMATE.md project architecture guide",
         "/diff": "View unstaged or staged git diff changes",
@@ -1218,7 +1220,7 @@ def show_help():
     table.add_row("/clear", "Clear screen and reset conversation history")
     table.add_row("/compact", "Compact conversation context to save tokens")
     table.add_row("/context", "Display active session context, branch, and token stats")
-    table.add_row("/model [name]", "View or switch active model (NVIDIA NIM / Ollama)")
+    table.add_row("/model", "Interactive model picker (arrow keys, Enter to select) or /model <name>")
     table.add_row("/doctor", "Run full environment and API key diagnostic health check")
     table.add_row("/init", "Generate DATAMATE.md project architecture guide in workspace")
     table.add_row("/diff", "View unstaged or staged git changes")
@@ -1252,7 +1254,7 @@ def execute_agent_prompt(prompt: str, auto_approve: bool = False, model: Optiona
 
 def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     """Main interactive terminal loop matching Claude Code and agy."""
-    active_model = model or "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    active_model = model or load_state().get("model") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
     agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=active_model)
 
     show_welcome(agent.auto_approve, active_model)
@@ -1351,10 +1353,17 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     if arg:
                         active_model = arg
                         agent.model_override = arg
+                        note_model_used(arg)
                         console.print(f"[bold green]✓ Switched active model to:[/bold green] [magenta]{active_model}[/magenta]")
                     else:
-                        console.print(f"Active Model: [bold magenta]{active_model}[/bold magenta]")
-                        console.print("[dim]To switch, use: /model <model_name> (e.g. nvidia/nemotron-3.5-lightning-30b-a3b)[/dim]")
+                        chosen = select_model_interactive(agent.get_active_model())
+                        if chosen:
+                            active_model = chosen
+                            agent.model_override = chosen
+                            note_model_used(chosen)
+                            console.print(f"[bold green]✓ Switched active model to:[/bold green] [magenta]{chosen}[/magenta]")
+                        else:
+                            console.print("[dim]Model unchanged.[/dim]")
                     continue
                 elif cmd == "/doctor":
                     run_diagnostics()
