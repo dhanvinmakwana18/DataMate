@@ -2,6 +2,7 @@ FROM python:3.12-slim
 
 ENV HOME=/tmp
 ENV MPLCONFIGDIR=/tmp
+ENV DATAMATE_SANDBOX=1
 
 RUN pip install --no-cache-dir \
     pandas==2.2.3 \

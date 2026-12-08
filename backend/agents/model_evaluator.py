@@ -3,6 +3,8 @@ import os
 import warnings
 from typing import Dict, Any, Optional
 
+from backend.core.runtime_config import get_n_jobs
+
 import numpy as np
 import pandas as pd
 
@@ -67,7 +69,7 @@ class ModelEvaluationAgent:
             }
         except Exception:
             models['ExtraTreesClassifier'] = {
-                'model': ExtraTreesClassifier(random_state=42, n_jobs=-1),
+                'model': ExtraTreesClassifier(random_state=42, n_jobs=1),  # estimator stays serial; search layer owns parallelism
                 'params': {'n_estimators': [50, 100], 'max_depth': [None, 10]}
             }
 
@@ -108,7 +110,7 @@ class ModelEvaluationAgent:
                     'params': {'n_estimators': [50, 100], 'learning_rate': [0.1, 1.0]}
                 },
                 'ExtraTreesClassifier': {
-                    'model': ExtraTreesClassifier(random_state=42, n_jobs=-1),
+                    'model': ExtraTreesClassifier(random_state=42, n_jobs=1),  # estimator stays serial; search layer owns parallelism
                     'params': {'n_estimators': [50, 100], 'max_depth': [None, 10, 20]}
                 },
             })
@@ -143,7 +145,7 @@ class ModelEvaluationAgent:
             }
         except Exception:
             models['ExtraTreesRegressor'] = {
-                'model': ExtraTreesRegressor(random_state=42, n_jobs=-1),
+                'model': ExtraTreesRegressor(random_state=42, n_jobs=1),  # estimator stays serial; search layer owns parallelism
                 'params': {'n_estimators': [50, 100], 'max_depth': [None, 10]}
             }
 
@@ -187,7 +189,7 @@ class ModelEvaluationAgent:
                     'params': {'n_estimators': [50, 100], 'learning_rate': [0.1, 1.0]}
                 },
                 'ExtraTreesRegressor': {
-                    'model': ExtraTreesRegressor(random_state=42, n_jobs=-1),
+                    'model': ExtraTreesRegressor(random_state=42, n_jobs=1),  # estimator stays serial; search layer owns parallelism
                     'params': {'n_estimators': [50, 100], 'max_depth': [None, 10, 20]}
                 },
             })
@@ -272,8 +274,9 @@ class ModelEvaluationAgent:
                 baseline_metrics['mse'] = 0
 
         max_iters = 2 if use_fast else 3
-        # Avoid Windows loky process-spawn overhead for small/medium datasets
-        cv_n_jobs = 1 if len(X_train) < 10000 else -1
+        # n_jobs is a setting (DATAMATE_N_JOBS env; default 1 in sandbox, -1 locally).
+        # Estimators below keep n_jobs=1 so the search layer alone parallelizes.
+        cv_n_jobs = get_n_jobs()
         for name, config in models.items():
             if self.verbose:
                 print(f"Evaluating {name}...")
