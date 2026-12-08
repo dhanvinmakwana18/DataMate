@@ -12,6 +12,7 @@ Wraps and expands backend/agents/anomaly.py.
 """
 
 import time
+from backend.core.runtime_config import get_n_jobs
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 import numpy as np
@@ -122,7 +123,7 @@ class AnomalyDetectorAgent(DataMateAgent):
         iso = IsolationForest(
             contamination=self.contamination,
             random_state=self.random_state,
-            n_jobs=-1,
+            n_jobs=get_n_jobs(),
         )
 
         preds = iso.fit_predict(sample_df)
