@@ -479,20 +479,6 @@ def test_open_reads_first_40_lines(tmp_path):
     assert "line41" not in out
 
 
-def test_home_workspace_warning_predicate(tmp_path, monkeypatch):
-    import backend.cli.repl as repl
-    monkeypatch.chdir(tmp_path)
-    assert repl._home_workspace_warning() is None
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    msg = repl._home_workspace_warning()
-    assert msg is not None and "home" in msg.lower()
-    # explicit cwd argument is honored too
-    elsewhere = tmp_path / "project"
-    elsewhere.mkdir()
-    assert repl._home_workspace_warning(elsewhere) is None
-    assert repl._home_workspace_warning(tmp_path) is not None
-
-
 def test_obsidian_style_dict_has_no_light_grays():
     import backend.cli.repl as repl
     d = repl.OBSIDIAN_STYLE_DICT

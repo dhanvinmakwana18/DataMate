@@ -1207,21 +1207,6 @@ def show_welcome(auto_approve: bool, active_model: str):
     console.print()
 
 
-def _home_workspace_warning(cwd: Optional[Path] = None) -> Optional[str]:
-    """Return a warning string if `cwd` (default: current directory) is the user's home folder."""
-    try:
-        here = (cwd or Path.cwd()).resolve()
-        if here == Path.home().resolve():
-            return (
-                f"You launched DataMate from your home directory ({here}). "
-                "File operations may touch personal files. "
-                "Start datamate in a project folder instead."
-            )
-    except Exception:
-        return None
-    return None
-
-
 def show_help():
     """Displays comprehensive help table."""
     table = Table(title="DataMate Terminal Commands (Claude Code & Agy Style)", show_header=True, header_style="bold cyan")
@@ -1271,11 +1256,6 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=active_model)
 
     show_welcome(agent.auto_approve, active_model)
-
-    home_warning = _home_workspace_warning()
-    if home_warning:
-        console.print(Panel(home_warning, title="[bold red]Workspace warning[/bold red]", border_style="red"))
-        console.print()
 
     # Style and history
     history_file = Path.home() / ".datamate" / "history"
