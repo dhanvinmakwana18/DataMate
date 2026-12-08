@@ -1204,22 +1204,6 @@ def show_welcome(auto_approve: bool, active_model: str):
   ██████╔╝██║  ██║   ██║   ██║  ██║██║ ╚═╝ ██║██║  ██║   ██║   ███████╗
   ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝   ╚═╝   ╚══════╝[/bold red]"""
     console.print(logo)
-
-    # Git branch
-    branch_res = subprocess.run("git rev-parse --abbrev-ref HEAD", shell=True, capture_output=True, text=True)
-    branch = branch_res.stdout.strip() if branch_res.returncode == 0 else "main"
-    
-    cwd_name = Path.cwd().name
-    approval_badge = "[bold green]ON[/bold green]" if auto_approve else "[bold yellow]OFF (Safe Mode [y/n/a])[/bold yellow]"
-    
-    meta_info = (
-        f"[bold white]DataMate v{DATAMATE_VERSION}[/bold white] (Syntera Engine)  │  "
-        f"Workspace: [cyan]{cwd_name}[/cyan] ({branch})  │  "
-        f"Model: [magenta]{active_model}[/magenta]  │  "
-        f"Auto-Approve: {approval_badge}\n"
-        f"[dim]Type your prompt, ask questions, edit code, or use [bold]/help[/bold] for slash commands.[/dim]"
-    )
-    console.print(Panel(meta_info, border_style="dim red"))
     console.print()
 
 
