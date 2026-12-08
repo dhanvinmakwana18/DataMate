@@ -69,7 +69,6 @@ class ChurnPredictionAgent(DataMateAgent):
         top_drivers = list(importances.keys())[:3]
 
         X_full = work_df[features_used].copy()
-        X_full = X_full.fillna(X_full.median())
 
         if hasattr(model, "predict_proba"):
             proba = model.predict_proba(X_full)
@@ -78,9 +77,12 @@ class ChurnPredictionAgent(DataMateAgent):
             preds = model.predict(X_full)
             risk_probs = np.clip(preds.astype(float), 0.0, 1.0)
 
-        col_means = X_full.mean()
-        col_stds = X_full.std().replace(0, 1.0)
-        z_matrix = ((X_full - col_means) / col_stds).abs()
+        numeric_features = X_full.select_dtypes(include=[np.number]).columns.tolist()
+        X_numeric = X_full[numeric_features].copy()
+        X_numeric = X_numeric.fillna(X_numeric.median())
+        col_means = X_numeric.mean()
+        col_stds = X_numeric.std().replace(0, 1.0)
+        z_matrix = ((X_numeric - col_means) / col_stds).abs()
 
         customer_scores: List[Dict[str, Any]] = []
         high_risk_count = 0
@@ -103,12 +105,22 @@ class ChurnPredictionAgent(DataMateAgent):
             # Weight each feature's standardized deviation by model feature importance
             row_z = z_matrix.iloc[idx]
             weighted = {
-                col: float(row_z[col]) * (importances.get(col, 0.01) + 0.01)
+                col: (
+                    float(row_z[col]) * (importances.get(col, 0.01) + 0.01)
+                    if col in numeric_features
+                    else 0.0
+                )
                 for col in features_used
             }
             ranked_cols = sorted(weighted.keys(), key=lambda c: weighted[c], reverse=True)[:3]
             reasons = [
-                f"{col}={round(float(X_full.iloc[idx][col]), 4)} (importance={round(importances.get(col, 0.0), 4)})"
+                (
+                    f"{col}={round(float(X_full.iloc[idx][col]), 4)} "
+                    f"(importance={round(importances.get(col, 0.0), 4)})"
+                    if col in numeric_features and pd.notna(X_full.iloc[idx][col])
+                    else f"{col}={X_full.iloc[idx][col]} "
+                         f"(importance={round(importances.get(col, 0.0), 4)})"
+                )
                 for col in ranked_cols
             ]
 

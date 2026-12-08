@@ -119,7 +119,7 @@ DataMate follows a seven-stage data science pipeline:
 - Data Validator Agent — validates data integrity
 
 ### Room 3 — Analysis
-- ML Trainer Agent — trains RandomForest models, computes metrics
+- ML Trainer Agent — compares RandomForest with logistic/ridge baselines on mixed numeric/categorical data using leakage-safe preprocessing and held-out metrics
 - Business Insight Agent — translates insights to business context
 - Forecaster Agent — time-series forecasting
 - Anomaly Detector Agent — detects anomalies
@@ -216,7 +216,9 @@ uid= 1000
 
 | Test / Claim | Status | Evidence |
 |---|---|---|
-| `test_eval_30_tasks.py` — 30 tasks | **Unverified** | Not run successfully in this session |
+| `test_eval_30_tasks.py` — 30 tasks | **Verified** | `python -m pytest tests/backend/test_eval_30_tasks.py -q` → `30 passed, 2 warnings in 4.84s` (2026-12-08) |
+| `test_ml_trainer_mixed_data.py` | **Verified** | `python -m pytest tests/agents/test_ml_trainer_mixed_data.py -v` → `6 passed in 2.04s` (2026-12-08) |
+| Room 3 and domain ML compatibility | **Verified** | `python -m pytest tests/test_room3_analysis.py tests/agents/test_room3_analysis.py tests/agents/test_domain_pavilion.py tests/agents/test_ml_trainer_mixed_data.py -q` → `24 passed in 5.87s` (2026-12-08) |
 | `test_sandbox_runner.py` | **Verified** | `python -m pytest tests/backend/test_sandbox_runner.py -v` → `29 passed in 87.50s` (2026-12-05) |
 | Sandbox network isolation | Verified | `test_sandbox_network_blocked` — connection to 1.1.1.1:80 blocked (`--network none`) |
 | Sandbox memory limit | Verified (kill, not the exact 512 MB byte boundary) | `test_sandbox_memory_limit_oom_kill` — OOM-killed, exit code 137 |
@@ -235,7 +237,7 @@ uid= 1000
 | Sandbox env/secret non-leakage | Verified | `test_sandbox_host_env_not_leaked` — host env vars not visible in container |
 | Docker socket not mounted | Verified | `test_sandbox_no_docker_socket` |
 | `test_end_to_end_sandbox.py` | **Unverified** | Not run in this session |
-| `test_full_ds_pipeline.py` | **Unverified** | Not run in this session |
+| `test_full_ds_pipeline.py` | **Verified** | `python -m pytest tests/backend/test_full_ds_pipeline.py -q` → `1 passed in 1.49s` (2026-12-08) |
 | `pandas` importability | Verified | `from backend.agents.room2_processing.data_quality_agent import DataQualityAgent` succeeded |
 | `datamate` package imports | Verified | `from datamate.core.agent.tools.sandbox_runner import run_in_sandbox` succeeded |
 | NVIDIA provider retry logic | Verified | Direct Python assertion passed |

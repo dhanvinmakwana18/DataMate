@@ -25,7 +25,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -39,6 +39,14 @@ from sklearn.metrics import (
 from backend.agents.base_agent import DataMateAgent, ExecutionLog
 
 logger = logging.getLogger(__name__)
+
+
+def _categorical_to_strings(values: Any) -> Any:
+    """Convert categorical values to strings while preserving missing sentinels."""
+    if isinstance(values, pd.DataFrame):
+        return values.astype(object).where(values.isna(), values.astype(str))
+    array = np.asarray(values, dtype=object)
+    return np.where(pd.isna(array), array, array.astype(str))
 
 
 class MLTrainerAgent(DataMateAgent):
@@ -86,6 +94,7 @@ class MLTrainerAgent(DataMateAgent):
 
         if categorical_columns:
             categorical_pipeline = Pipeline(steps=[
+                ("to_string", FunctionTransformer(_categorical_to_strings, validate=False)),
                 ("imputer", SimpleImputer(strategy="most_frequent", fill_value="__missing__")),
                 ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=True)),
             ])
