@@ -2,8 +2,9 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 import os
+import json
 import time
-from typing import Union, List, Dict
+from typing import Union, List, Dict, Optional
 import matplotlib.pyplot as plt
 import seaborn as sns
 from reportlab.lib.pagesizes import letter
@@ -11,16 +12,44 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Tabl
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 
+from backend.core.pipeline_cache import StepCache, file_sha256, dataframe_fingerprint
+from backend.core.preview import sample_for_preview, preview_message
+from backend.core.runtime_config import get_n_jobs
+
+
+def _json_safe(obj):
+    """Convert numpy/pandas scalars in a structure to plain Python types for JSON."""
+    if isinstance(obj, dict):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, (np.floating, np.integer)):
+        return obj.item()
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if obj is pd.NaT:
+        return None
+    return obj
+
+
 class DataMateAgent:
     def __init__(self):
         self.artifacts_dir = Path("datamate/reports")
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        self._cache = StepCache()
+        self._preview_info = None
         
-    def analyze(self, file_paths: Union[str, List[str]], goal: str = None, mode: str = "aggregate") -> dict:
+    def analyze(self, file_paths: Union[str, List[str]], goal: str = None, mode: str = "aggregate", preview: Optional[bool] = None) -> dict:
         """
         v2.0 Enterprise: Performs advanced CSV analysis, EDA, model comparison, and generates PDF reports.
         Supports both 'aggregate' (combine sources) and 'compare' (benchmark sources against each other).
+
+        `preview`: sample large datasets down to PREVIEW_SAMPLE_SIZE rows before analysis
+        (stratified by the target when known; evenly-spaced stride for time-ordered data).
+        Defaults to True ("preview default is yes"); pass preview=False for a full pass.
         """
+        self._preview_enabled = True if preview is None else bool(preview)
+        self._preview_info = None
         if isinstance(file_paths, str):
             file_paths = [file_paths]
             
@@ -73,7 +102,8 @@ class DataMateAgent:
                 'best_model': model_results['best'],
                 'deployment_code': 'model.predict(new_data)',
                 'report_pdf': str(report_path),
-                'report_md': f'# Enterprise Data Science Report Generated\nSaved to: {report_path}'
+                'report_md': f'# Enterprise Data Science Report Generated\nSaved to: {report_path}',
+                'preview': self._preview_info,
             }
             episodic_memory.record_episode("datamate_analyze", input_data, result, {})
             return result
@@ -82,36 +112,95 @@ class DataMateAgent:
 
     def _data_quality_certification(self, file_paths: List[str]):
         """Aggregates files and computes an enterprise Data Quality Score."""
+        preview_on = getattr(self, "_preview_enabled", True)
+        input_hashes = [file_sha256(Path(fp)) for fp in file_paths if Path(fp).exists()]
+        cache_key = self._cache.key(
+            "data_quality",
+            [self._data_quality_certification],
+            input_hashes,
+            {"preview": bool(preview_on)},
+        )
+        if self._cache.exists(cache_key):
+            try:
+                print("[cache] data_quality: hit")
+                meta = json.loads((Path(self._cache.root) / cache_key / "meta.json").read_text(encoding="utf-8"))
+                df_cached = self._cache.load_dataframe(cache_key, "data.parquet")
+                self._preview_info = meta.get("preview_info")
+                if self._preview_info:
+                    print(preview_message(self._preview_info))
+                missing = {k: int(v) for k, v in meta.get("missing", {}).items()}
+                return df_cached, int(meta["score"]), missing
+            except Exception:
+                pass  # corrupt cache entry -> recompute and overwrite
+
         dfs = []
         missing = {}
         for fp in file_paths:
             target = Path(fp)
             if target.exists():
                 dfs.append(pd.read_csv(target))
-                
+
         if not dfs:
             raise ValueError("Could not read any of the provided CSV files.")
-            
+
         df_combined = pd.concat(dfs, ignore_index=True)
-        
+
+        # Preview mode: sample before any heavier work (stratified by the
+        # target when known; evenly-spaced stride for time-ordered data).
+        self._preview_info = None
+        if preview_on:
+            df_combined, info = sample_for_preview(df_combined)
+            if info is not None:
+                self._preview_info = info
+                print(preview_message(info))
+
         # Calculate missing values
         for col, count in df_combined.isnull().sum().items():
             missing[col] = int(count)
-            
+
         # Quality Score Logic
         total_cells = df_combined.size
         missing_cells = sum(missing.values())
         completeness = 100 * (1 - (missing_cells / max(total_cells, 1)))
-        
+
         # Deduplicate
         dupes = df_combined.duplicated().sum()
         consistency = 100 * (1 - (dupes / max(len(df_combined), 1)))
-        
+
         score = int((completeness * 0.7) + (consistency * 0.3))
+
+        try:
+            self._cache.store(
+                cache_key,
+                meta={"step": "data_quality", "score": score, "missing": missing,
+                      "preview_info": self._preview_info},
+                dataframes={"data.parquet": df_combined},
+            )
+        except Exception:
+            pass  # cache is best-effort
+
         return df_combined, score, missing
 
     def _statistical_analysis(self, df: pd.DataFrame):
         """Generates statistical summaries and visualizations."""
+        fp = dataframe_fingerprint(df)
+        cache_key = (
+            self._cache.key("statistical_analysis", [DataMateAgent._statistical_analysis], [fp], {})
+            if fp else None
+        )
+        if cache_key and self._cache.exists(cache_key):
+            try:
+                print("[cache] statistical_analysis: hit")
+                stats = self._cache.load_json(cache_key, "stats.json")
+                heatmap_bytes = self._cache.load_bytes(cache_key, "heatmap.png")
+                if heatmap_bytes:
+                    heatmap_path = self.artifacts_dir / f"heatmap_{int(time.time())}.png"
+                    heatmap_path.write_bytes(heatmap_bytes)
+                    return stats, heatmap_path
+                return stats, None
+            except Exception:
+                pass  # corrupt cache entry -> recompute and overwrite
+
         # Stats
         numerics = df.select_dtypes(include=[np.number])
         if numerics.empty:
@@ -125,15 +214,37 @@ class DataMateAgent:
             sns.heatmap(corr, annot=True, cmap='coolwarm', fmt=".2f")
             plt.title("Feature Correlation Heatmap")
             plt.tight_layout()
-            
+
             heatmap_path = self.artifacts_dir / f"heatmap_{int(time.time())}.png"
             plt.savefig(heatmap_path)
             plt.close()
-            
+
+        try:
+            self._cache.store(
+                cache_key,
+                meta={"step": "statistical_analysis"},
+                json_items={"stats.json": _json_safe(stats)},
+                bytes_items=({"heatmap.png": heatmap_path.read_bytes()} if heatmap_path and heatmap_path.exists() else {}),
+            )
+        except Exception:
+            pass  # cache is best-effort
+
         return stats, heatmap_path
 
     def _model_validation(self, df: pd.DataFrame):
         """Trains actual baseline models using Scikit-Learn."""
+        fp = dataframe_fingerprint(df)
+        cache_key = (
+            self._cache.key("model_validation", [DataMateAgent._model_validation], [fp], {})
+            if fp else None
+        )
+        if cache_key and self._cache.exists(cache_key):
+            try:
+                print("[cache] model_validation: hit")
+                return self._cache.load_json(cache_key, "result.json")
+            except Exception:
+                pass  # corrupt cache entry -> recompute and overwrite
+
         from sklearn.model_selection import train_test_split, cross_val_score
         from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
         from sklearn.linear_model import LogisticRegression, LinearRegression
@@ -174,19 +285,20 @@ class DataMateAgent:
             if is_classification:
                 models = {
                     'Logistic Regression': LogisticRegression(max_iter=100),
-                    'Random Forest': RandomForestClassifier(n_estimators=50, random_state=42)
+                    'Random Forest': RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=get_n_jobs())
                 }
                 metric_name = 'acc'
             else:
                 models = {
                     'Linear Regression': LinearRegression(),
-                    'Random Forest': RandomForestRegressor(n_estimators=50, random_state=42)
+                    'Random Forest': RandomForestRegressor(n_estimators=50, random_state=42, n_jobs=get_n_jobs())
                 }
                 metric_name = 'r2'
 
             results = []
             best_model_name = None
             best_score = -float('inf')
+            best_fitted = None
 
             for name, model in models.items():
                 model.fit(X_train, y_train)
@@ -195,13 +307,25 @@ class DataMateAgent:
                 if score > best_score:
                     best_score = score
                     best_model_name = name
+                    best_fitted = model
 
-            return {
+            result = {
                 'models': results,
                 'best': {'name': best_model_name, 'accuracy': max(0, best_score), 'auc': max(0, best_score)},
                 'cv_mean': round(best_score, 3),
                 'shap_top_features': list(X.columns[:3])
             }
+            if cache_key:
+                try:
+                    self._cache.store(
+                        cache_key,
+                        meta={"step": "model_validation"},
+                        json_items={"result.json": _json_safe(result)},
+                        models={"best_model.joblib": best_fitted} if best_fitted is not None else None,
+                    )
+                except Exception:
+                    pass  # cache is best-effort
+            return result
         except Exception as e:
             print("ML Error:", str(e))
             return self._mock_model_validation()
@@ -261,6 +385,9 @@ class DataMateAgent:
         elements.append(Paragraph("2. Data Quality Certification", h2_style))
         elements.append(Paragraph(f"<b>Total Rows Analyzed:</b> {len(df)}", normal_style))
         elements.append(Paragraph(f"<b>Total Features:</b> {len(df.columns)}", normal_style))
+        if getattr(self, "_preview_info", None):
+            pi = self._preview_info
+            elements.append(Paragraph(f"<b>PREVIEW: sampled {pi['sampled']} of {pi['total']} rows</b> ({pi['method']})", normal_style))
         
         color = colors.green if dq_score >= 90 else (colors.orange if dq_score >= 70 else colors.red)
         elements.append(Paragraph(f"<b>Data Quality Score:</b> <font color='{color}'>{dq_score}/100</font>", normal_style))
