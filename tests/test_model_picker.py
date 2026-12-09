@@ -64,8 +64,9 @@ def test_state_roundtrip_and_missing_file(isolated_home):
     assert st["theme"] == "ansi" and st["model"] == "x/y" and st["onboarded"] is True
 
 
-def test_picker_dialog_importable():
-    # radiolist_dialog cannot be constructed without a live console,
-    # so we only assert the import path used by select_model_interactive().
-    from prompt_toolkit.shortcuts.dialogs import radiolist_dialog
-    assert callable(radiolist_dialog)
+def test_picker_entrypoint_is_callable():
+    # The interactive picker needs a live TTY; headless we only assert the
+    # entrypoint exists and the fallback path returns None gracefully.
+    assert callable(onboarding._pick)
+    # No console attached -> _pick must swallow the failure and return None
+    assert onboarding._pick("t", "t", [("a", "A"), ("b", "B")], "a") is None

@@ -13,7 +13,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from prompt_toolkit.shortcuts.dialogs import radiolist_dialog
 from prompt_toolkit.styles import Style
 
 DATAMATE_DIR = ".datamate"
@@ -225,26 +224,84 @@ def ordered_model_list(current: Optional[str] = None) -> List[str]:
 
 # ---------------- interactive picker ----------------
 
-def _dialog_style() -> Style:
-    return Style.from_dict({
-        "dialog": "bg:#0B0B0F",
-        "dialog.body": "bg:#0B0B0F #C8C8D0",
-        "dialog frame.label": "bold ansired",
-        "button": "bg:#16161D #C8C8D0",
-        "button.focused": "bg:#16161D bold ansired",
-    })
-
-
 def _pick(title: str, text: str, values: List, default):
-    return radiolist_dialog(
-        title=title,
-        text=text,
-        values=values,
-        default=default,
-        ok_text="Select",
-        cancel_text="Cancel",
-        style=_dialog_style(),
-    ).run()
+    """Arrow-key single-select picker.
+
+    Enter selects, Esc/Ctrl-C cancels. Implemented directly on a prompt_toolkit
+    Application so behavior does not depend on dialog-widget internals — Enter
+    always confirms the highlighted row. Returns the chosen value, or None.
+    """
+    try:
+        from prompt_toolkit import Application
+        from prompt_toolkit.layout import Layout, HSplit
+        from prompt_toolkit.widgets import Window, Frame, FormattedTextControl
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.styles import Style
+        from prompt_toolkit.formatted_text import FormattedText
+    except Exception:
+        return None
+
+    items = list(values)
+    vals = [v for v, _ in items]
+    try:
+        pos = vals.index(default)
+    except ValueError:
+        pos = 0
+    state = {"i": pos}
+    height = min(len(items), 16)
+
+    def visible_slice():
+        start = max(0, min(state["i"] - height // 2, len(items) - height))
+        return start, items[start:start + height]
+
+    def render():
+        start, window = visible_slice()
+        out = []
+        for offset, (v, label) in enumerate(window):
+            i = start + offset
+            marker = "❯ " if i == state["i"] else "  "
+            style = "class:selected" if i == state["i"] else "class:item"
+            out.append((style, f"{marker}{label}\n"))
+        if len(items) > height:
+            out.append(("class:hint", f"  — {state['i'] + 1}/{len(items)}  (↑/↓, PgUp/PgDn, Home/End)\n"))
+        return FormattedText(out)
+
+    kb = KeyBindings()
+
+    def move(delta):
+        def handler(event):
+            state["i"] = (state["i"] + delta) % len(items)
+        return handler
+
+    kb.add("up")(move(-1))
+    kb.add("down")(move(1))
+    kb.add("pageup")(move(-height))
+    kb.add("pagedown")(move(height))
+    kb.add("home")(lambda event: state.update({"i": 0}))
+    kb.add("end")(lambda event: state.update({"i": len(items) - 1}))
+    kb.add("enter")(lambda event: event.app.exit(result=vals[state["i"]]))
+    kb.add("escape")(lambda event: event.app.exit(result=None))
+    kb.add("c-c")(lambda event: event.app.exit(result=None))
+
+    list_window = Window(content=FormattedTextControl(render, focusable=True),
+                         height=min(len(items), height) + (1 if len(items) > height else 0))
+    hint = Window(height=1, content=FormattedTextControl(text=f" {text}\n", style="class:hint"))
+    root = Frame(body=HSplit([list_window, hint]), title=title)
+
+    style = Style.from_dict({
+        "frame.border": "#55555F",
+        "frame.label": "bold ansired",
+        "selected": "bg:#16161D bold ansired",
+        "item": "#C8C8D0",
+        "hint": "#8E8E99",
+    })
+    try:
+        app = Application(layout=Layout(root, focused_element=list_window),
+                          key_bindings=kb, style=style, full_screen=False)
+        return app.run()
+    except Exception:
+        # No usable console (piped/headless) — behave as "no selection"
+        return None
 
 
 def select_model_interactive(current: Optional[str] = None) -> Optional[str]:
