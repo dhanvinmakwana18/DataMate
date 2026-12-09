@@ -3,8 +3,9 @@ Syntera Evolution Engine - Contracts
 """
 from enum import Enum
 from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
-from core.creation.domain import AISystemSpecification, GeneratedAISystem
+from pydantic import BaseModel, Field, ConfigDict
+from core.creation.domain import AISystemSpecification
+from core.creation.runtime import GeneratedAISystem
 from intelligence.evaluation import EvalRunResult
 
 class EvolutionEvent(Enum):
@@ -46,6 +47,8 @@ class EvolutionCandidate(BaseModel):
     built_system: Optional[GeneratedAISystem] = None
     eval_result: Optional[EvalRunResult] = None
     error_message: Optional[str] = None
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
 class SelectionObjective(Enum):
     MAXIMIZE_SUCCESS = "MAXIMIZE_SUCCESS"

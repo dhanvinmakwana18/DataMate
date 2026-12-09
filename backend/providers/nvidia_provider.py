@@ -146,26 +146,13 @@ def _discover_live_nim_models(client: OpenAI) -> List[str]:
 
 def _get_candidate_keys(explicit_key: Optional[str] = None) -> List[str]:
     keys: List[str] = []
-    # Only read .env-based keys when no explicit key and no env var are set,
-    # so that test env mocking (os.environ) is not bypassed by disk reads.
     env_k = os.environ.get("NVIDIA_API_KEY", "").strip()
-    if not explicit_key and not env_k:
-        try:
-            from core.env_sync import get_all_candidate_nvidia_keys
-            for k in get_all_candidate_nvidia_keys():
-                if k and k not in keys:
-                    keys.append(k)
-        except Exception:
-            pass
     if explicit_key:
         cleaned = _clean_secret_value(explicit_key)
         if cleaned and cleaned not in keys:
             keys.insert(0, cleaned)
     if env_k and env_k not in keys:
-        if explicit_key:
-            keys.append(env_k)
-        else:
-            keys.insert(0, env_k)
+        keys.append(env_k)
     return keys
 
 

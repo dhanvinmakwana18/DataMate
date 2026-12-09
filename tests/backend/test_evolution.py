@@ -2,6 +2,7 @@
 from evolution.contracts import SelectionPolicy, SelectionRule, SelectionObjective
 from evolution.selector import EvolutionSelector
 from intelligence.evaluation import EvalRunResult, MetricResult
+from core.creation.runtime import GeneratedAISystem
 
 def test_evolution_selector_maximize_success():
     policy = SelectionPolicy(
