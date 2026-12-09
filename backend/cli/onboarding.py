@@ -234,11 +234,15 @@ def _pick(title: str, text: str, values: List, default):
     try:
         from prompt_toolkit import Application
         from prompt_toolkit.layout import Layout, HSplit
-        from prompt_toolkit.widgets import Window, Frame, FormattedTextControl
+        from prompt_toolkit.layout.containers import Window
+        from prompt_toolkit.layout.controls import FormattedTextControl
+        from prompt_toolkit.widgets import Frame
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.styles import Style
         from prompt_toolkit.formatted_text import FormattedText
-    except Exception:
+    except Exception as exc:
+        from rich.console import Console
+        Console().print(f"[dim]Picker unavailable (import error: {exc})[/dim]")
         return None
 
     items = list(values)
@@ -299,8 +303,13 @@ def _pick(title: str, text: str, values: List, default):
         app = Application(layout=Layout(root, focused_element=list_window),
                           key_bindings=kb, style=style, full_screen=False)
         return app.run()
-    except Exception:
-        # No usable console (piped/headless) — behave as "no selection"
+    except Exception as exc:
+        # No usable console (piped/headless) — report instead of dying silently
+        try:
+            from rich.console import Console
+            Console().print(f"[dim]Picker failed: {exc}[/dim]")
+        except Exception:
+            pass
         return None
 
 

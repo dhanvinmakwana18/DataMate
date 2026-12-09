@@ -70,3 +70,37 @@ def test_picker_entrypoint_is_callable():
     assert callable(onboarding._pick)
     # No console attached -> _pick must swallow the failure and return None
     assert onboarding._pick("t", "t", [("a", "A"), ("b", "B")], "a") is None
+
+
+def test_picker_key_handling_end_to_end(monkeypatch):
+    """Drive the picker with a piped key stream (headless, no console needed)."""
+    import prompt_toolkit
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    items = [("a/model", "a/model"), ("b/model", "b/model"), ("c/model", "c/model")]
+
+    def run(keys, default="a/model"):
+        with create_pipe_input() as pipe:
+            pipe.send_text(keys)
+            real_app = Application
+
+            def factory(**kwargs):
+                kwargs["input"] = pipe
+                kwargs["output"] = DummyOutput()
+                return real_app(**kwargs)
+
+            monkeypatch.setattr(prompt_toolkit, "Application", factory)
+            return onboarding._pick("t", "hint", items, default)
+
+    DOWN = "\x1b[B"
+    UP = "\x1b[A"
+    END = "\x1b[F"
+    CTLC = "\x03"
+    assert run("\r") == "a/model"            # Enter selects highlighted
+    assert run(DOWN + "\r") == "b/model"     # Down + Enter
+    assert run(DOWN + DOWN + "\r") == "c/model"
+    assert run(DOWN + UP + "\r") == "a/model"
+    assert run(END + "\r") == "c/model"      # jump to last
+    assert run(CTLC) is None                  # Ctrl-C cancels
