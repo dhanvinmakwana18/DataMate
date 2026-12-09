@@ -479,12 +479,11 @@ def test_open_reads_first_40_lines(tmp_path):
     assert "line41" not in out
 
 
-def test_obsidian_style_dict_has_no_light_grays():
-    import backend.cli.repl as repl
-    d = repl.OBSIDIAN_STYLE_DICT
-    assert "completion-menu" in d
-    assert "bottom-toolbar" in d
-    forbidden = ("white", "lightgray", "lightgrey", "#ccc", "#ddd", "#eee", "#fff")
-    for key, value in d.items():
-        low = value.lower()
-        assert not any(f in low for f in forbidden), (key, value)
+def test_theme_style_dicts_have_no_light_grays():
+    from backend.cli.onboarding import THEMES
+    assert set(THEMES) == {"obsidian", "ansi"}
+    for theme_name, spec in THEMES.items():
+        for key, value in spec["style"].items():
+            low = value.lower()
+            for f in ("white", "lightgray", "lightgrey", "#ccc", "#ddd", "#eee", "#fff"):
+                assert f not in low, (theme_name, key, value)

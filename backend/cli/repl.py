@@ -31,7 +31,17 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 
-from backend.cli.onboarding import load_state, note_model_used, select_model_interactive
+from backend.cli.onboarding import (
+    DATAMATE_LOGO,
+    load_state,
+    note_model_used,
+    run_onboarding,
+    select_model_interactive,
+    select_theme_interactive,
+    save_state,
+    theme_palette,
+    theme_style,
+)
 
 console = Console()
 
@@ -47,26 +57,6 @@ IGNORE_PATTERNS = {
 }
 
 DATAMATE_VERSION = "2.0.0"
-
-# Obsidian theme — dark background, one red accent, no light grays
-OBSIDIAN_BG = "#0B0B0F"        # terminal background
-OBSIDIAN_TEXT = "#C8C8D0"      # primary text (muted off-white)
-OBSIDIAN_MUTED = "#8E8E99"     # secondary text
-OBSIDIAN_FAINT = "#55555F"     # separators
-OBSIDIAN_PANEL = "#16161D"     # selected row background
-OBSIDIAN_ACCENT = "ansired"    # the single accent, matches banner/prompt red
-
-OBSIDIAN_STYLE_DICT = {
-    "prompt": "ansired bold",
-    "completion-menu": f"bg:{OBSIDIAN_BG} {OBSIDIAN_TEXT}",
-    "completion-menu.completion": f"bg:{OBSIDIAN_BG} {OBSIDIAN_TEXT}",
-    "completion-menu.completion.current": f"bg:{OBSIDIAN_PANEL} bold {OBSIDIAN_ACCENT}",
-    "completion-menu.meta": f"bg:{OBSIDIAN_BG} {OBSIDIAN_MUTED}",
-    "completion-menu.meta.current": f"bg:{OBSIDIAN_PANEL} {OBSIDIAN_MUTED}",
-    "scrollbar.background": f"bg:{OBSIDIAN_BG}",
-    "scrollbar.button": "bg:#23232C",
-    "bottom-toolbar": f"bg:{OBSIDIAN_BG} {OBSIDIAN_MUTED}",
-}
 
 # =====================================================================
 # 2. FILE BACKUP & UNDO MANAGER
@@ -1110,6 +1100,8 @@ class DataMateCompleter(Completer):
         "/compact": "Compact conversation history to conserve tokens",
         "/context": "Show active context size and token statistics",
         "/model": "Open the interactive model picker, or set directly (/model <name>)",
+        "/theme": "Pick a theme (Obsidian / ANSI 16-color)",
+        "/setup": "Re-run first-time setup (theme + model picker)",
         "/doctor": "Run automated environment and key diagnostic",
         "/init": "Generate DATAMATE.md project architecture guide",
         "/diff": "View unstaged or staged git diff changes",
@@ -1198,14 +1190,7 @@ class DataMateCompleter(Completer):
 
 def show_welcome(auto_approve: bool, active_model: str):
     """Displays the modern DataMate CLI header."""
-    logo = """[bold red]
-  ██████╗  █████╗ ████████╗ █████╗ ███╗   ███╗ █████╗ ████████╗███████╗
-  ██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗████╗ ████║██╔══██╗╚══██╔══╝██╔════╝
-  ██║  ██║███████║   ██║   ███████║██╔████╔██║███████║   ██║   █████╗  
-  ██║  ██║██╔══██║   ██║   ██╔══██║██║╚██╔╝██║██╔══██║   ██║   ██╔══╝  
-  ██████╔╝██║  ██║   ██║   ██║  ██║██║ ╚═╝ ██║██║  ██║   ██║   ███████╗
-  ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝   ╚═╝   ╚══════╝[/bold red]"""
-    console.print(logo)
+    console.print(DATAMATE_LOGO)
     console.print()
 
 
@@ -1221,6 +1206,8 @@ def show_help():
     table.add_row("/compact", "Compact conversation context to save tokens")
     table.add_row("/context", "Display active session context, branch, and token stats")
     table.add_row("/model", "Interactive model picker (arrow keys, Enter to select) or /model <name>")
+    table.add_row("/theme", "Re-pick UI theme (Obsidian or ANSI 16-color)")
+    table.add_row("/setup", "Re-run first-time setup (theme + model picker)")
     table.add_row("/doctor", "Run full environment and API key diagnostic health check")
     table.add_row("/init", "Generate DATAMATE.md project architecture guide in workspace")
     table.add_row("/diff", "View unstaged or staged git changes")
@@ -1254,7 +1241,13 @@ def execute_agent_prompt(prompt: str, auto_approve: bool = False, model: Optiona
 
 def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     """Main interactive terminal loop matching Claude Code and agy."""
-    active_model = model or load_state().get("model") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    state = load_state()
+    if not state.get("onboarded"):
+        state = run_onboarding(console=console)
+    theme = state.get("theme", "obsidian")
+    palette = theme_palette(theme)
+
+    active_model = model or state.get("model") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
     agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=active_model)
 
     show_welcome(agent.auto_approve, active_model)
@@ -1262,11 +1255,11 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     # Style and history
     history_file = Path.home() / ".datamate" / "history"
     history_file.parent.mkdir(parents=True, exist_ok=True)
-    
+
     session = PromptSession(
         history=FileHistory(str(history_file)),
         completer=DataMateCompleter(),
-        style=Style.from_dict(OBSIDIAN_STYLE_DICT),
+        style=Style.from_dict(theme_style(theme)),
     )
 
     def get_bottom_toolbar():
@@ -1275,9 +1268,9 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
         tok = agent.total_tokens_approx
         tools = agent.tool_calls_count
         appr = "AUTO" if agent.auto_approve else "SAFE [y/n/a]"
-        base = f"bg:{OBSIDIAN_BG} {OBSIDIAN_MUTED}"
-        sep = f"bg:{OBSIDIAN_BG} {OBSIDIAN_FAINT}"
-        accent = f"bg:{OBSIDIAN_BG} bold {OBSIDIAN_ACCENT}"
+        base = f"bg:{palette['bg']} {palette['fg']}"
+        sep = f"bg:{palette['bg']} {palette['faint']}"
+        accent = f"bg:{palette['bg']} bold {palette['accent']}"
         return [
             (base, f" [{model_short}] "),
             (sep, "│ "),
@@ -1364,6 +1357,23 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                             console.print(f"[bold green]✓ Switched active model to:[/bold green] [magenta]{chosen}[/magenta]")
                         else:
                             console.print("[dim]Model unchanged.[/dim]")
+                    continue
+                elif cmd == "/theme":
+                    chosen = select_theme_interactive()
+                    if chosen:
+                        state = load_state()
+                        state["theme"] = chosen
+                        save_state(state)
+                        console.print(f"[bold green]✓ Theme set to:[/bold green] {chosen} — restart datamate to apply it to this window.")
+                    else:
+                        console.print("[dim]Theme unchanged.[/dim]")
+                    continue
+                elif cmd == "/setup":
+                    state = run_onboarding(console=console)
+                    theme = state.get("theme", "obsidian")
+                    agent.model_override = state.get("model") or active_model
+                    active_model = agent.model_override
+                    console.print(f"[dim]Model is active now; theme '{theme}' applies on restart.[/dim]")
                     continue
                 elif cmd == "/doctor":
                     run_diagnostics()
