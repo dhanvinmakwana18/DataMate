@@ -113,6 +113,7 @@ def analyze(
     query: Optional[str] = typer.Option(None, "--query", help="SQL query for warehouse"),
     compare: Optional[str] = typer.Option(None, "--compare", help="Comma-separated sources e.g. kaggle:titanic,local:data.csv"),
     full_stack: bool = typer.Option(False, "--full-stack", help="Run Phase 3 Orchestrator pipeline (FE -> Eval -> BI)"),
+    no_preview: bool = typer.Option(False, "--no-preview", help="Disable PREVIEW sampling of large datasets (analyze every row)"),
     checkpoint: Optional[str] = typer.Option(None, "--checkpoint", help="Path to checkpoint DB to resume from"),
     save_checkpoint: bool = typer.Option(False, "--save-checkpoint", help="Save execution state to DB for resuming later"),
     format_output: Optional[str] = typer.Option(None, "--format", "-f", help="Output format: 'pdf', 'csv', 'terminal' (default)"),
@@ -244,7 +245,7 @@ def analyze(
             with console.status(f"[bold green]Agent {agent} is crunching numbers across {len(final_files)} dataset(s)...") as status:
                 ds_agent = DataMateAgent()
                 analysis_mode = "compare" if compare else "aggregate"
-                result = ds_agent.analyze(final_files, goal, mode=analysis_mode)
+                result = ds_agent.analyze(final_files, goal, mode=analysis_mode, preview=not no_preview)
         
         if save_checkpoint:
             store.save_checkpoint(workflow_id, "complete", result)
