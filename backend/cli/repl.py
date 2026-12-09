@@ -31,6 +31,18 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 
+from backend.cli.onboarding import (
+    DATAMATE_LOGO,
+    load_state,
+    note_model_used,
+    run_onboarding,
+    select_model_interactive,
+    select_theme_interactive,
+    save_state,
+    theme_palette,
+    theme_style,
+)
+
 console = Console()
 
 # =====================================================================
@@ -1083,10 +1095,13 @@ class DataMateCompleter(Completer):
     """Provides tab auto-completion for slash commands and local files/directories."""
     COMMANDS = {
         "/help": "Show all commands, tools, and shortcuts",
+        "/open": "Print the first 40 lines of a file (/open <path>)",
         "/clear": "Clear console screen and reset session context",
         "/compact": "Compact conversation history to conserve tokens",
         "/context": "Show active context size and token statistics",
-        "/model": "View or switch active AI model (/model <name>)",
+        "/model": "Open the interactive model picker, or set directly (/model <name>)",
+        "/theme": "Pick a theme (Obsidian / ANSI 16-color)",
+        "/setup": "Re-run first-time setup (theme + model picker)",
         "/doctor": "Run automated environment and key diagnostic",
         "/init": "Generate DATAMATE.md project architecture guide",
         "/diff": "View unstaged or staged git diff changes",
@@ -1103,47 +1118,71 @@ class DataMateCompleter(Completer):
         "/quit": "Exit interactive session",
     }
 
+    # Path completion triggers: an "@file" token anywhere on the line, or the
+    # "/open " command prefix. Nothing else opens the file menu.
+    _AT_TOKEN = re.compile(r"(?:^|\s)@([^\s]*)$")
+    _OPEN_CMD = re.compile(r"^/open\s+(\S*)$", re.IGNORECASE)
+
+    @classmethod
+    def _path_prefix(cls, text: str) -> Optional[str]:
+        """Return the path fragment to complete, or None if not in a path context."""
+        at_match = cls._AT_TOKEN.search(text)
+        if at_match:
+            return at_match.group(1)
+        open_match = cls._OPEN_CMD.match(text)
+        if open_match:
+            return open_match.group(1)
+        return None
+
+    @staticmethod
+    def _split_prefix(prefix: str):
+        """Split a typed path fragment into (directory_part_ending_with_sep_or_dot, name_fragment)."""
+        if prefix.endswith(("/", "\\")):
+            return prefix, ""
+        idx = max(prefix.rfind("/"), prefix.rfind("\\"))
+        if idx >= 0:
+            return prefix[: idx + 1], prefix[idx + 1:]
+        return ".", prefix
+
     def get_completions(self, document: Document, complete_event) -> Iterable[Completion]:
         text = document.text_before_cursor
-        
-        # Complete slash commands
-        if text.startswith("/"):
-            # If cursor is within the command itself (no space yet)
-            if " " not in text:
-                for cmd, desc in self.COMMANDS.items():
-                    if cmd.startswith(text.lower()):
-                        yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
+
+        # 1) Slash commands — only when the line starts with "/" and the cursor
+        #    is still inside the command word (nothing typed after the space).
+        if text.startswith("/") and " " not in text:
+            for cmd, desc in self.COMMANDS.items():
+                if cmd.startswith(text.lower()):
+                    yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
+            return
+
+        # 2) Path completion — only after "@" or after "/open ".
+        prefix = self._path_prefix(text)
+        if prefix is None:
+            return
+
+        dir_part, name_part = self._split_prefix(prefix)
+        start_position = -len(prefix)
+        try:
+            base = Path(dir_part)
+            if not (base.exists() and base.is_dir()):
                 return
-
-        # Complete file / directory paths
-        words = text.split()
-        if words:
-            last_word = words[-1] if not text.endswith(" ") else ""
-            if last_word or text.endswith(" "):
-                if "/" in last_word or "\\" in last_word:
-                    path_prefix = Path(last_word).parent
-                    file_part = Path(last_word).name
-                else:
-                    path_prefix = Path(".")
-                    file_part = last_word
-
-                try:
-                    if path_prefix.exists() and path_prefix.is_dir():
-                        for entry in sorted(path_prefix.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
-                            # Filter ignored patterns
-                            if any(fnmatch.fnmatch(entry.name, p) for p in IGNORE_PATTERNS):
-                                continue
-                            if entry.name.lower().startswith(file_part.lower()):
-                                is_dir = entry.is_dir()
-                                completion_text = str(entry) + ("/" if is_dir else "")
-                                yield Completion(
-                                    completion_text,
-                                    start_position=-len(last_word),
-                                    display=entry.name + ("/" if is_dir else ""),
-                                    display_meta="Directory" if is_dir else "File"
-                                )
-                except Exception:
-                    pass
+            entries = sorted(base.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            for entry in entries:
+                # Filter ignored patterns
+                if any(fnmatch.fnmatch(entry.name, p) for p in IGNORE_PATTERNS):
+                    continue
+                if entry.name.lower().startswith(name_part.lower()):
+                    is_dir = entry.is_dir()
+                    joined = (dir_part.rstrip("/\\") + "/" + entry.name) if prefix and dir_part != "." else entry.name
+                    completion_text = joined + ("/" if is_dir else "")
+                    yield Completion(
+                        completion_text,
+                        start_position=start_position,
+                        display=entry.name + ("/" if is_dir else ""),
+                        display_meta="Directory" if is_dir else "File"
+                    )
+        except Exception:
+            return
 
 # =====================================================================
 # 8. WELCOME BANNER & HELP CARDS
@@ -1151,30 +1190,7 @@ class DataMateCompleter(Completer):
 
 def show_welcome(auto_approve: bool, active_model: str):
     """Displays the modern DataMate CLI header."""
-    logo = """[bold red]
-  ██████╗  █████╗ ████████╗ █████╗ ███╗   ███╗ █████╗ ████████╗███████╗
-  ██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗████╗ ████║██╔══██╗╚══██╔══╝██╔════╝
-  ██║  ██║███████║   ██║   ███████║██╔████╔██║███████║   ██║   █████╗  
-  ██║  ██║██╔══██║   ██║   ██╔══██║██║╚██╔╝██║██╔══██║   ██║   ██╔══╝  
-  ██████╔╝██║  ██║   ██║   ██║  ██║██║ ╚═╝ ██║██║  ██║   ██║   ███████╗
-  ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝   ╚═╝   ╚══════╝[/bold red]"""
-    console.print(logo)
-
-    # Git branch
-    branch_res = subprocess.run("git rev-parse --abbrev-ref HEAD", shell=True, capture_output=True, text=True)
-    branch = branch_res.stdout.strip() if branch_res.returncode == 0 else "main"
-    
-    cwd_name = Path.cwd().name
-    approval_badge = "[bold green]ON[/bold green]" if auto_approve else "[bold yellow]OFF (Safe Mode [y/n/a])[/bold yellow]"
-    
-    meta_info = (
-        f"[bold white]DataMate v{DATAMATE_VERSION}[/bold white] (Syntera Engine)  │  "
-        f"Workspace: [cyan]{cwd_name}[/cyan] ({branch})  │  "
-        f"Model: [magenta]{active_model}[/magenta]  │  "
-        f"Auto-Approve: {approval_badge}\n"
-        f"[dim]Type your prompt, ask questions, edit code, or use [bold]/help[/bold] for slash commands.[/dim]"
-    )
-    console.print(Panel(meta_info, border_style="dim red"))
+    console.print(DATAMATE_LOGO)
     console.print()
 
 
@@ -1185,10 +1201,13 @@ def show_help():
     table.add_column("Description", style="white")
 
     table.add_row("/help", "Show this help cheatsheet")
+    table.add_row("/open <path>", "Print the first 40 lines of a file")
     table.add_row("/clear", "Clear screen and reset conversation history")
     table.add_row("/compact", "Compact conversation context to save tokens")
     table.add_row("/context", "Display active session context, branch, and token stats")
-    table.add_row("/model [name]", "View or switch active model (NVIDIA NIM / Ollama)")
+    table.add_row("/model", "Interactive model picker (arrow keys, Enter to select) or /model <name>")
+    table.add_row("/theme", "Re-pick UI theme (Obsidian or ANSI 16-color)")
+    table.add_row("/setup", "Re-run first-time setup (theme + model picker)")
     table.add_row("/doctor", "Run full environment and API key diagnostic health check")
     table.add_row("/init", "Generate DATAMATE.md project architecture guide in workspace")
     table.add_row("/diff", "View unstaged or staged git changes")
@@ -1222,7 +1241,13 @@ def execute_agent_prompt(prompt: str, auto_approve: bool = False, model: Optiona
 
 def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     """Main interactive terminal loop matching Claude Code and agy."""
-    active_model = model or "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    state = load_state()
+    if not state.get("onboarded"):
+        state = run_onboarding(console=console)
+    theme = state.get("theme", "obsidian")
+    palette = theme_palette(theme)
+
+    active_model = model or state.get("model") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
     agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=active_model)
 
     show_welcome(agent.auto_approve, active_model)
@@ -1230,13 +1255,11 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     # Style and history
     history_file = Path.home() / ".datamate" / "history"
     history_file.parent.mkdir(parents=True, exist_ok=True)
-    
+
     session = PromptSession(
         history=FileHistory(str(history_file)),
         completer=DataMateCompleter(),
-        style=Style.from_dict({
-            'prompt': 'ansired bold',
-        })
+        style=Style.from_dict(theme_style(theme)),
     )
 
     def get_bottom_toolbar():
@@ -1245,7 +1268,21 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
         tok = agent.total_tokens_approx
         tools = agent.tool_calls_count
         appr = "AUTO" if agent.auto_approve else "SAFE [y/n/a]"
-        return f" [{model_short}] │ git:({branch}) │ tokens:~{tok} │ tools:{tools} │ {appr} "
+        base = f"bg:{palette['bg']} {palette['fg']}"
+        sep = f"bg:{palette['bg']} {palette['faint']}"
+        accent = f"bg:{palette['bg']} bold {palette['accent']}"
+        return [
+            (base, f" [{model_short}] "),
+            (sep, "│ "),
+            (base, f"git:({branch}) "),
+            (sep, "│ "),
+            (base, f"tokens:~{tok} "),
+            (sep, "│ "),
+            (base, f"tools:{tools} "),
+            (sep, "│ "),
+            (accent, appr),
+            (base, " "),
+        ]
 
     while True:
         try:
@@ -1270,6 +1307,16 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     break
                 elif cmd == "/help":
                     show_help()
+                    continue
+                elif cmd == "/open":
+                    if not arg:
+                        console.print("[yellow]Usage: /open <path>[/yellow]")
+                        continue
+                    out = tool_read_file(path=arg, start_line=1, limit=40)
+                    if out.startswith("Error"):
+                        console.print(f"[red]{out}[/red]")
+                    else:
+                        console.print(Panel(Text(out), title=f"[dim]{arg} (first 40 lines)[/dim]", border_style="dim"))
                     continue
                 elif cmd == "/clear":
                     console.clear()
@@ -1299,10 +1346,34 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     if arg:
                         active_model = arg
                         agent.model_override = arg
+                        note_model_used(arg)
                         console.print(f"[bold green]✓ Switched active model to:[/bold green] [magenta]{active_model}[/magenta]")
                     else:
-                        console.print(f"Active Model: [bold magenta]{active_model}[/bold magenta]")
-                        console.print("[dim]To switch, use: /model <model_name> (e.g. nvidia/nemotron-3.5-lightning-30b-a3b)[/dim]")
+                        chosen = select_model_interactive(agent.get_active_model())
+                        if chosen:
+                            active_model = chosen
+                            agent.model_override = chosen
+                            note_model_used(chosen)
+                            console.print(f"[bold green]✓ Switched active model to:[/bold green] [magenta]{chosen}[/magenta]")
+                        else:
+                            console.print("[dim]Model unchanged.[/dim]")
+                    continue
+                elif cmd == "/theme":
+                    chosen = select_theme_interactive()
+                    if chosen:
+                        state = load_state()
+                        state["theme"] = chosen
+                        save_state(state)
+                        console.print(f"[bold green]✓ Theme set to:[/bold green] {chosen} — restart datamate to apply it to this window.")
+                    else:
+                        console.print("[dim]Theme unchanged.[/dim]")
+                    continue
+                elif cmd == "/setup":
+                    state = run_onboarding(console=console)
+                    theme = state.get("theme", "obsidian")
+                    agent.model_override = state.get("model") or active_model
+                    active_model = agent.model_override
+                    console.print(f"[dim]Model is active now; theme '{theme}' applies on restart.[/dim]")
                     continue
                 elif cmd == "/doctor":
                     run_diagnostics()
