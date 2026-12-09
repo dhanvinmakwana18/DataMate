@@ -86,6 +86,10 @@ def theme_label(theme: str) -> str:
     return THEMES.get(theme, THEMES[DEFAULT_THEME])["label"]
 
 
+def header_label(text: str) -> str:
+    return f"── {text} ──"
+
+
 # Fallback used only when the live NIM catalog cannot be reached (offline, no key).
 # Snapshot of the NIM /v1/models response observed for this account (32 models).
 FALLBACK_NIM_MODELS = [
@@ -197,6 +201,21 @@ def available_models() -> List[str]:
     return fetch_nim_models() or list(FALLBACK_NIM_MODELS)
 
 
+# NVIDIA is DataMate's own provider, so it leads every provider group; everything
+# else follows alphabetically (OpenCode's popular-providers-first rule).
+POPULAR_PROVIDERS = ["nvidia"]
+
+
+def model_key(model: str) -> str:
+    """NIM ids already carry provider/model, so the key is the id itself."""
+    return model
+
+
+def model_provider(model: str) -> str:
+    """Provider part of a NIM model id (`nvidia/nemotron-...` -> `nvidia`)."""
+    return model.split("/", 1)[0]
+
+
 def recent_models(state: Optional[Dict[str, Any]] = None) -> List[str]:
     st = state if state is not None else load_state()
     return [m for m in st.get("recent_models", []) if isinstance(m, str)]
@@ -212,14 +231,41 @@ def note_model_used(model: str) -> Dict[str, Any]:
     return st
 
 
-def ordered_model_list(current: Optional[str] = None) -> List[str]:
-    """Current model first, then recents, then the rest alphabetically."""
+def model_groups(current: Optional[str] = None):
+    """OpenCode-style sections: current model leads, then Recent, then provider
+    groups led by NVIDIA. Each group's models are alphabetical.
+    Returns [(header_or_None, [models]), ...]."""
     models = available_models()
     cur = current or load_state().get("model") or DEFAULT_MODEL
     recents = [m for m in recent_models() if m in models and m != cur]
-    pinned = [cur] if cur in models else []
-    rest = sorted(m for m in models if m != cur and m not in recents)
-    return pinned + recents + rest
+    listed = set(recents) | ({cur} if cur in models else set())
+
+    groups: Dict[str, List[str]] = {}
+    for m in models:
+        if m in listed:
+            continue
+        groups.setdefault(model_provider(m), []).append(m)
+
+    provider_order = [p for p in POPULAR_PROVIDERS if p in groups] + sorted(
+        p for p in groups if p not in POPULAR_PROVIDERS
+    )
+
+    sections: List[tuple] = []
+    if cur in models:
+        sections.append((None, [cur]))  # current model leads, no header
+    if recents:
+        sections.append(("recent", recents))
+    for provider in provider_order:
+        sections.append((provider, sorted(groups[provider])))
+    return sections
+
+
+def ordered_model_list(current: Optional[str] = None) -> List[str]:
+    """Flattened model list in picker order: current, recents, then providers."""
+    flat: List[str] = []
+    for _header, items in model_groups(current):
+        flat.extend(items)
+    return flat
 
 
 # ---------------- interactive picker ----------------
@@ -227,6 +273,8 @@ def ordered_model_list(current: Optional[str] = None) -> List[str]:
 def _pick(title: str, text: str, values: List, default):
     """Arrow-key single-select picker.
 
+    Rows may be tuples `(value, label, provider)` — the provider renders muted
+    on the right, and a section row is `("__section__", header, None)`.
     Enter selects, Esc/Ctrl-C cancels. Implemented directly on a prompt_toolkit
     Application so behavior does not depend on dialog-widget internals — Enter
     always confirms the highlighted row. Returns the chosen value, or None.
@@ -245,36 +293,52 @@ def _pick(title: str, text: str, values: List, default):
         Console().print(f"[dim]Picker unavailable (import error: {exc})[/dim]")
         return None
 
-    items = list(values)
-    vals = [v for v, _ in items]
-    try:
-        pos = vals.index(default)
-    except ValueError:
-        pos = 0
-    state = {"i": pos}
-    height = min(len(items), 16)
+    # Build the flat display list with section headers.
+    rows: List[tuple] = []
+    selected_idx: Optional[int] = None
+    for entry in values:
+        if len(entry) == 3:
+            value, label, provider = entry
+        else:
+            value, label = entry
+            provider = None
+        if value == "__section__":
+            rows.append(("__section__", header_label(label), None))
+            continue
+        marker = "● " if value == default else "  "
+        label = f"{marker}{label}   {provider}" if provider else label
+        rows.append((value, label, provider))
+        if value == default:
+            selected_idx = len(rows) - 1
+
+    if selected_idx is None:
+        selected_idx = 0
+    state = {"i": selected_idx}
+    height = min(len(rows), 14)
 
     def visible_slice():
-        start = max(0, min(state["i"] - height // 2, len(items) - height))
-        return start, items[start:start + height]
+        start = max(0, min(state["i"] - height // 2, len(rows) - height))
+        return start, rows[start:start + height]
 
     def render():
         start, window = visible_slice()
         out = []
-        for offset, (v, label) in enumerate(window):
-            i = start + offset
-            marker = "❯ " if i == state["i"] else "  "
-            style = "class:selected" if i == state["i"] else "class:item"
-            out.append((style, f"{marker}{label}\n"))
-        if len(items) > height:
-            out.append(("class:hint", f"  — {state['i'] + 1}/{len(items)}  (↑/↓, PgUp/PgDn, Home/End)\n"))
+        for offset, row in enumerate(window):
+            value, label, provider = row
+            if value == "__section__":
+                out.append(("class:section", f"{label}\n"))
+                continue
+            style = "class:selected" if state["i"] == start + offset else "class:item"
+            out.append((style, f"{label}\n"))
+        if len(rows) > height:
+            out.append(("class:hint", f"  — {state['i'] + 1}/{len(rows)}  (↑/↓, PgUp/PgDn, Home/End)\n"))
         return FormattedText(out)
 
     kb = KeyBindings()
 
     def move(delta):
         def handler(event):
-            state["i"] = (state["i"] + delta) % len(items)
+            state["i"] = (state["i"] + delta) % len(rows)
         return handler
 
     kb.add("up")(move(-1))
@@ -282,19 +346,20 @@ def _pick(title: str, text: str, values: List, default):
     kb.add("pageup")(move(-height))
     kb.add("pagedown")(move(height))
     kb.add("home")(lambda event: state.update({"i": 0}))
-    kb.add("end")(lambda event: state.update({"i": len(items) - 1}))
-    kb.add("enter")(lambda event: event.app.exit(result=vals[state["i"]]))
+    kb.add("end")(lambda event: state.update({"i": len(rows) - 1}))
+    kb.add("enter")(lambda event: event.app.exit(result=rows[state["i"]][0]))
     kb.add("escape")(lambda event: event.app.exit(result=None))
     kb.add("c-c")(lambda event: event.app.exit(result=None))
 
     list_window = Window(content=FormattedTextControl(render, focusable=True),
-                         height=min(len(items), height) + (1 if len(items) > height else 0))
+                         height=min(len(rows), height) + (1 if len(rows) > height else 0))
     hint = Window(height=1, content=FormattedTextControl(text=f" {text}\n", style="class:hint"))
     root = Frame(body=HSplit([list_window, hint]), title=title)
 
     style = Style.from_dict({
         "frame.border": "#55555F",
         "frame.label": "bold ansired",
+        "section": "bold #8E8E99",
         "selected": "bg:#16161D bold ansired",
         "item": "#C8C8D0",
         "hint": "#8E8E99",
@@ -317,16 +382,25 @@ def select_model_interactive(current: Optional[str] = None) -> Optional[str]:
     """Arrow-key picker for the model. Returns the chosen model id, or None if cancelled.
 
     Styled to match the dark onboarding look; Enter selects, Esc cancels.
+    Sections: Recent first, then provider groups led by NVIDIA. Current model
+    shows ●, provider name renders muted on the right.
     """
     cur = current or load_state().get("model") or DEFAULT_MODEL
-    models = ordered_model_list(cur)
-    if not models:
+    sections = model_groups(cur)
+    if not any(items for _h, items in sections):
         return None
 
-    values = [(m, f"{m}{'   ● current' if m == cur else ''}") for m in models]
+    values: List[tuple] = []
+    default = cur if cur in available_models() else None
+    for header, items in sections:
+        if header:
+            values.append(("__section__", header_label(header), None))
+        for m in items:
+            values.append((m, m, model_provider(m)))
+
     try:
         return _pick("Select model", "↑/↓ to move · Enter to select · Esc to cancel",
-                     values, cur if cur in models else models[0])
+                     values, default)
     except (KeyboardInterrupt, EOFError):
         return None
 
