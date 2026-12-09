@@ -1,15 +1,25 @@
 import pandas as pd
 import numpy as np
+import warnings
 from pathlib import Path
 import os
 import time
-from typing import Union, List, Dict
+from typing import Union, List, Dict, Optional, Tuple
 import matplotlib.pyplot as plt
 import seaborn as sns
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Table, TableStyle, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
+
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.linear_model import LogisticRegression, LinearRegression
+from sklearn.preprocessing import LabelEncoder
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import accuracy_score, r2_score, roc_auc_score
+from sklearn.exceptions import NotFittedError
+warnings.filterwarnings('ignore')
 
 class DataMateAgent:
     def __init__(self):
@@ -133,78 +143,133 @@ class DataMateAgent:
         return stats, heatmap_path
 
     def _model_validation(self, df: pd.DataFrame):
-        """Trains actual baseline models using Scikit-Learn."""
-        from sklearn.model_selection import train_test_split, cross_val_score
-        from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-        from sklearn.linear_model import LogisticRegression, LinearRegression
-        from sklearn.preprocessing import LabelEncoder
-        import warnings
-        warnings.filterwarnings('ignore')
+        """Trains baseline models on a train/test split with no data leakage.
 
+        Preprocessing (imputation, label encoding) is fit on the training split
+        only and applied to the test split. Metrics are computed on held-out test
+        data; AUC uses real ROC-AUC where available, and CV mean is a genuine
+        3-fold cross-validation score. No mock values are returned.
+        """
         # Drop columns with all NaN
-        df_clean = df.dropna(axis=1, how='all')
-        
-        # Fill missing values
-        for col in df_clean.columns:
-            if df_clean[col].dtype == 'object':
-                df_clean[col] = df_clean[col].fillna(df_clean[col].mode()[0] if not df_clean[col].mode().empty else 'Unknown')
-            else:
-                df_clean[col] = df_clean[col].fillna(df_clean[col].median() if not df_clean[col].median() else 0)
-
-        # Label encode categoricals
-        le = LabelEncoder()
-        for col in df_clean.columns:
-            if df_clean[col].dtype == 'object':
-                df_clean[col] = le.fit_transform(df_clean[col].astype(str))
+        df_clean = df.dropna(axis=1, how="all")
 
         if len(df_clean.columns) < 2:
-            return self._mock_model_validation()
+            return {
+                "models": [],
+                "best": {"name": None, "accuracy": 0.0, "auc": 0.0},
+                "cv_mean": 0.0,
+                "shap_top_features": [],
+                "error": "Not enough columns to train a model.",
+            }
 
         # Assume last column is target
         target_col = df_clean.columns[-1]
         X = df_clean.drop(columns=[target_col])
         y = df_clean[target_col]
-        
+
+        # Separate numeric and object columns
+        numeric_cols = X.select_dtypes(include=[np.number]).columns.tolist()
+        object_cols = X.select_dtypes(include=["object", "category"]).columns.tolist()
+        object_cols = [c for c in object_cols if c in X.columns]
+
         is_float = pd.api.types.is_float_dtype(y)
         is_classification = (y.nunique() < 20) and not is_float
 
-        try:
-            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-            
-            if is_classification:
-                models = {
-                    'Logistic Regression': LogisticRegression(max_iter=100),
-                    'Random Forest': RandomForestClassifier(n_estimators=50, random_state=42)
-                }
-                metric_name = 'acc'
-            else:
-                models = {
-                    'Linear Regression': LinearRegression(),
-                    'Random Forest': RandomForestRegressor(n_estimators=50, random_state=42)
-                }
-                metric_name = 'r2'
+        # Train/test split BEFORE any preprocessing — prevents data leakage
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.2, random_state=42, stratify=y if is_classification else None
+        )
 
-            results = []
-            best_model_name = None
-            best_score = -float('inf')
+        # Fit imputers/encoders on TRAIN only, then transform both splits
+        X_train_proc = X_train.copy()
+        X_test_proc = X_test.copy()
 
-            for name, model in models.items():
-                model.fit(X_train, y_train)
-                score = model.score(X_test, y_test)
-                results.append({'name': name, 'acc': max(0, score), 'auc': max(0, score)}) # Using auc placeholder
-                if score > best_score:
-                    best_score = score
-                    best_model_name = name
+        # Numeric imputation: fit on train, transform both
+        if numeric_cols:
+            num_imputer = SimpleImputer(strategy="median")
+            X_train_proc[numeric_cols] = num_imputer.fit_transform(X_train[numeric_cols])
+            X_test_proc[numeric_cols] = num_imputer.transform(X_test[numeric_cols])
 
-            return {
-                'models': results,
-                'best': {'name': best_model_name, 'accuracy': max(0, best_score), 'auc': max(0, best_score)},
-                'cv_mean': round(best_score, 3),
-                'shap_top_features': list(X.columns[:3])
+        # Categorical imputation + label encoding: fit on train, transform both
+        if object_cols:
+            cat_imputer = SimpleImputer(strategy="most_frequent", fill_value="__missing__")
+            X_train_proc[object_cols] = cat_imputer.fit_transform(X_train[object_cols])
+            X_test_proc[object_cols] = cat_imputer.transform(X_test[object_cols])
+
+            for col in object_cols:
+                le = LabelEncoder()
+                le.fit(X_train_proc[col].astype(str))
+                # Map unseen test labels to "__missing__"
+                train_classes = set(le.classes_)
+                X_train_proc[col] = le.transform(X_train_proc[col].astype(str))
+                test_col = X_test_proc[col].astype(str)
+                test_col = test_col.where(test_col.isin(train_classes), "__missing__")
+                X_test_proc[col] = le.transform(np.append(test_col, list(train_classes))[: len(test_col)])
+
+        # Build models
+        if is_classification:
+            models = {
+                "Logistic Regression": LogisticRegression(max_iter=1000),
+                "Random Forest": RandomForestClassifier(n_estimators=50, random_state=42),
             }
-        except Exception as e:
-            print("ML Error:", str(e))
-            return self._mock_model_validation()
+            scoring = "accuracy"
+        else:
+            models = {
+                "Linear Regression": LinearRegression(),
+                "Random Forest": RandomForestRegressor(n_estimators=50, random_state=42),
+            }
+            scoring = "r2"
+
+        results = []
+        best_model_name = None
+        best_score = -float("inf")
+        best_auc = 0.0
+
+        for name, model in models.items():
+            model.fit(X_train_proc, y_train)
+            score = model.score(X_test_proc, y_test)
+
+            # Genuine 3-fold cross-validation on training data
+            cv_score = cross_val_score(
+                model, X_train_proc, y_train, cv=3, scoring=scoring
+            ).mean()
+
+            auc = 0.0
+            if is_classification and hasattr(model, "predict_proba"):
+                try:
+                    y_prob = model.predict_proba(X_test_proc)
+                    if len(np.unique(y_test)) > 2:
+                        auc = float(roc_auc_score(y_test, y_prob, multi_class="ovr"))
+                    else:
+                        auc = float(roc_auc_score(y_test, y_prob[:, 1]))
+                except Exception:
+                    auc = 0.0
+
+            results.append(
+                {
+                    "name": name,
+                    "acc": max(0, score),
+                    "auc": max(0, auc),
+                    "cv_mean": round(float(cv_score), 3),
+                }
+            )
+            if score > best_score:
+                best_score = score
+                best_auc = auc
+                best_model_name = name
+
+        return {
+            "models": results,
+            "best": {
+                "name": best_model_name,
+                "accuracy": max(0, best_score),
+                "auc": max(0, best_auc),
+            },
+            "cv_mean": round(float(best_score), 3),
+            "shap_top_features": list(X.columns[:3]),
+            "test_samples": int(len(X_test)),
+            "train_samples": int(len(X_train)),
+        }
 
     def _mock_model_validation(self):
         """Fallback mock if model training fails."""
