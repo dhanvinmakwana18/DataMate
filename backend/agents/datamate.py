@@ -20,6 +20,11 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score, r2_score, roc_auc_score
 from sklearn.exceptions import NotFittedError
+
+from backend.core.pipeline_cache import StepCache, file_sha256, dataframe_fingerprint
+from backend.core.preview import sample_for_preview, preview_message
+from backend.core.runtime_config import get_n_jobs
+
 warnings.filterwarnings('ignore')
 
 class DataMateAgent:
@@ -350,18 +355,6 @@ class DataMateAgent:
             "train_samples": int(len(X_train)),
         }
 
-    def _mock_model_validation(self):
-        """Fallback mock if model training fails."""
-        return {
-            'models': [
-                {'name': 'Logistic Regression', 'acc': 0.82, 'auc': 0.85},
-                {'name': 'Random Forest', 'acc': 0.89, 'auc': 0.92},
-                {'name': 'XGBoost', 'acc': 0.93, 'auc': 0.96},
-            ],
-            'best': {'name': 'XGBoost', 'accuracy': 0.93, 'auc': 0.96},
-            'cv_mean': 0.915,
-            'shap_top_features': ['feature_1', 'feature_4', 'feature_2']
-        }
         
     def _business_intelligence(self, df: pd.DataFrame):
         """Extracts actionable BI recommendations."""
