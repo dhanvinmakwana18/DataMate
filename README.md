@@ -4,6 +4,17 @@
 
 ---
 
+## 🏗️ System Design Map
+
+<p align="center">
+  <img src="docs/images/system-design-map.png" alt="DataMate System Design Map — Local-First Multiagent Data Science" width="100%">
+</p>
+
+> **DataMate Architecture at a glance:** 7 layers, 42 agents across 6 rooms, an 8-stage task execution lifecycle, and a 7-stage data pipeline — all running locally in a hardened Docker sandbox. Built for Senior AI Engineers who want full control, full privacy, and full reproducibility.
+
+---
+
+
 ## Project Status
 
 | Status | Details |
