@@ -45,6 +45,8 @@ class IntelligenceFactory:
             self._register_huggingface_provider(fabric)
         elif provider_name == "local":
             self._register_local_provider(fabric)
+        elif provider_name == "openai-compatible":
+            self._register_openai_compatible_provider(fabric)
         else:
             raise ValueError(f"Unknown LLM_PROVIDER: {provider_name}")
     
@@ -120,5 +122,34 @@ class IntelligenceFactory:
             log.info("local_provider_registered", model_path=self.settings.LOCAL_MODEL_PATH)
         except ImportError:
             raise RuntimeError(f"LocalProvider module not found for model path {self.settings.LOCAL_MODEL_PATH}")
+        except Exception as e:
+            raise
+
+    def _register_openai_compatible_provider(self, fabric: ProviderFabric) -> None:
+        """Register any OpenAI-compatible provider (Moonshot/Kimi, OpenRouter, Together, etc.)."""
+        from providers.openai_compatible_provider import OpenAICompatibleProvider
+
+        if not self.settings.OPENAI_COMPATIBLE_API_KEY:
+            log.warning("openai_compatible_api_key_missing")
+            raise ValueError("OPENAI_COMPATIBLE_API_KEY is missing")
+
+        try:
+            provider = OpenAICompatibleProvider(
+                model_name=self.settings.OPENAI_COMPATIBLE_MODEL,
+                api_key=self.settings.OPENAI_COMPATIBLE_API_KEY,
+                base_url=self.settings.OPENAI_COMPATIBLE_BASE_URL,
+                capabilities=[
+                    ModelCapability.TEXT_GENERATION,
+                    ModelCapability.STRUCTURED_OUTPUT,
+                    ModelCapability.REASONING,
+                ],
+            )
+
+            fabric.register(provider)
+            log.info(
+                "openai_compatible_provider_registered",
+                model=self.settings.OPENAI_COMPATIBLE_MODEL,
+                base_url=self.settings.OPENAI_COMPATIBLE_BASE_URL,
+            )
         except Exception as e:
             raise

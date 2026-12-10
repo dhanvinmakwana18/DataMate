@@ -47,7 +47,13 @@ class Settings(BaseSettings):
     HUGGINGFACE_ENABLED: bool = False
     HUGGINGFACE_API_KEY: Optional[str] = None
     HUGGINGFACE_MODELS: list[str] = ["meta-llama/Llama-2-7b"]
-    
+
+    # OpenAI-compatible provider (Moonshot/Kimi, OpenRouter, Together, etc.)
+    OPENAI_COMPATIBLE_ENABLED: bool = False
+    OPENAI_COMPATIBLE_API_KEY: Optional[str] = None
+    OPENAI_COMPATIBLE_BASE_URL: str = "https://api.moonshot.ai/v1"
+    OPENAI_COMPATIBLE_MODEL: str = "moonshot-v1-8k"
+
     # Local model settings
     LOCAL_MODEL_ENABLED: bool = False
     LOCAL_MODEL_PATH: str = "/models/local_model"
