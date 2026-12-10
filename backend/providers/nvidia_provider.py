@@ -178,7 +178,8 @@ class NVIDIAProvider(BaseIntelligenceProvider):
     ):
         self.model_name = model_name
         self.base_url = base_url
-        self.timeout = timeout
+        env_timeout = os.environ.get("DATAMATATE_TIMEOUT")
+        self.timeout = float(env_timeout) if env_timeout else timeout
         candidate_keys = _get_candidate_keys(api_key)
         self._api_key = candidate_keys[0] if candidate_keys else (api_key or os.environ.get("NVIDIA_API_KEY"))
 
@@ -188,7 +189,7 @@ class NVIDIAProvider(BaseIntelligenceProvider):
         self._client = OpenAI(
             base_url=base_url,
             api_key=self._api_key or "dummy",
-            timeout=timeout,
+            timeout=self.timeout,
         )
 
         if capabilities is None:
@@ -261,44 +262,54 @@ class NVIDIAProvider(BaseIntelligenceProvider):
                 candidate_models.insert(0, req_model)
 
             for model in candidate_models:
-                try:
-                    kwargs: Dict[str, Any] = {
-                        "model": model,
-                        "messages": messages,
-                        "temperature": request.temperature,
-                        "max_tokens": request.max_tokens,
-                    }
-                    if not self._profile.local:
-                        kwargs["top_p"] = 0.95
-                        kwargs["extra_body"] = {
-                            "chat_template_kwargs": {"enable_thinking": True}
+                last_model_error = None
+                for attempt in range(3):
+                    try:
+                        kwargs: Dict[str, Any] = {
+                            "model": model,
+                            "messages": messages,
+                            "temperature": request.temperature,
+                            "max_tokens": request.max_tokens,
                         }
+                        if not self._profile.local:
+                            kwargs["top_p"] = 0.95
+                            kwargs["extra_body"] = {
+                                "chat_template_kwargs": {"enable_thinking": True}
+                            }
 
-                    completion = client.chat.completions.create(**kwargs)
-                    content = completion.choices[0].message.content or ""
-                    latency = (time.time() - start_time) * 1000
+                        completion = client.chat.completions.create(**kwargs)
+                        content = completion.choices[0].message.content or ""
+                        latency = (time.time() - start_time) * 1000
 
-                    _WORKING_MODEL_CACHE = model
-                    if key != self._api_key:
-                        self._api_key = key
-                        self._client = client
-                        _save_working_key(key)
+                        _WORKING_MODEL_CACHE = model
+                        if key != self._api_key:
+                            self._api_key = key
+                            self._client = client
+                            _save_working_key(key)
 
-                    return IntelligenceResponse(
-                        content=content,
-                        model=model,
-                        provider="nvidia",
-                        latency_ms=latency,
-                        success=True,
-                    )
-                except Exception as e:
-                    last_error = str(e)
-                    err_lower = last_error.lower()
-                    if "401" in err_lower or "unauthenticated" in err_lower:
+                        return IntelligenceResponse(
+                            content=content,
+                            model=model,
+                            provider="nvidia",
+                            latency_ms=latency,
+                            success=True,
+                        )
+                    except Exception as e:
+                        last_model_error = str(e)
+                        err_lower = last_model_error.lower()
+                        if "401" in err_lower or "unauthenticated" in err_lower:
+                            break
+                        if any(code in err_lower for code in ("410", "404", "gone", "not found", "end of life", "does not exist")):
+                            _DEAD_MODELS.add(model)
+                            break
+                        # Retryable rate-limit / queue errors: max_wait_ms, 429, 503
+                        if any(code in err_lower for code in ("max_wait_ms", "queue", "429", "503", "rate limit", "rate_limit")):
+                            if attempt < 2:
+                                time.sleep(min(2 ** attempt, 5))
+                                continue
                         break
-                    if any(code in err_lower for code in ("410", "404", "gone", "not found", "end of life", "does not exist")):
-                        _DEAD_MODELS.add(model)
-                    continue
+                last_error = last_model_error or last_error
+                continue
 
         return IntelligenceResponse(
             content="",
@@ -306,7 +317,7 @@ class NVIDIAProvider(BaseIntelligenceProvider):
             provider="nvidia",
             latency_ms=(time.time() - start_time) * 1000,
             success=False,
-            error=last_error,
+            error=f"{last_error} (if you see 'max_wait_ms' or 'queue', this is NVIDIA NIM server-side rate limiting — retry shortly)",
         )
 
     def structured_generate(self, request: StructuredGenerationRequest) -> StructuredGenerationResult:
@@ -397,6 +408,11 @@ class NVIDIAProvider(BaseIntelligenceProvider):
                         break
                     if any(code in err_str for code in ("410", "404", "gone", "not found", "end of life", "does not exist")):
                         _DEAD_MODELS.add(active_model)
+                    # Retryable rate-limit / queue errors
+                    if any(code in err_str for code in ("max_wait_ms", "queue", "429", "503", "rate limit", "rate_limit")):
+                        if attempts < max_retries:
+                            time.sleep(min(2 ** attempts, 5))
+                            continue
                     if len(models_for_key) > 1:
                         models_for_key.pop(0)
                         active_model = models_for_key[0]
