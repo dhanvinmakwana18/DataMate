@@ -6,6 +6,9 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
 import time
+from sklearn.decomposition import PCA
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
 
 class VisualizationSpecialist:
     def __init__(self):
@@ -53,7 +56,31 @@ class VisualizationSpecialist:
             plt.savefig(heat_path, dpi=150)
             plt.close()
             paths['correlation_heatmap'] = str(heat_path)
-            
+
+        # 3. PCA 2D projection for visual data mining. All transformations are
+        # exploratory; model preprocessing remains inside train-only pipelines.
+        numeric = df.select_dtypes(include=[np.number]).dropna(axis=1, how="all")
+        if numeric.shape[0] >= 2 and numeric.shape[1] >= 2:
+            numeric = numeric.replace([np.inf, -np.inf], np.nan).dropna(axis=1, how="all")
+            if numeric.shape[1] >= 2:
+                values = SimpleImputer(strategy='median').fit_transform(numeric)
+                values = StandardScaler().fit_transform(values)
+                projection = PCA(n_components=2, random_state=42).fit_transform(values)
+                plt.figure(figsize=(8, 6))
+                target = df[target_col] if target_col in df else None
+                if target is not None and target.nunique(dropna=True) <= 10:
+                    sns.scatterplot(x=projection[:, 0], y=projection[:, 1], hue=target.astype(str), alpha=0.75)
+                else:
+                    sns.scatterplot(x=projection[:, 0], y=projection[:, 1], alpha=0.75)
+                plt.title('PCA 2D Projection')
+                plt.xlabel('Principal Component 1')
+                plt.ylabel('Principal Component 2')
+                plt.tight_layout()
+                pca_path = self.output_dir / f"pca_{timestamp}.png"
+                plt.savefig(pca_path, dpi=150)
+                plt.close()
+                paths['pca_2d_projection'] = str(pca_path)
+
         return paths
 
     def generate_dashboard(self, df: pd.DataFrame, target_col: str):

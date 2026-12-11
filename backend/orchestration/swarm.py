@@ -162,32 +162,54 @@ class SwarmOrchestrator:
                 print("Status:\nFailed")
                 raise ValueError(f"Target column '{target_col}' has {n_unique_target} unique classes. Too high for classification.")
                 
-            from sklearn.model_selection import train_test_split
-            try:
-                train_df, test_df = train_test_split(df_clean, test_size=0.2, random_state=42, 
-    stratify=df_clean[target_col] if is_classification else None)
-            except ValueError as e:
-                if "least populated class" in str(e):
-                    self._log("\n[Orchestrator] ⚠️ Stratified split failed (rare classes found). Falling back to random split.")
-                    train_df, test_df = train_test_split(df_clean, test_size=0.2, random_state=42)
-                else:
-                    raise e
-            
+            from backend.agents.leakage_guard import (
+                find_time_column,
+                split_chronological,
+                split_random_stratified,
+            )
+
+            df_clean = df_clean.dropna(subset=[target_col]).copy()
+            time_col = find_time_column(df_clean.drop(columns=[target_col]))
+            if time_col:
+                X_train_split, X_test_split, y_train_split, y_test_split = split_chronological(
+                    df_clean, target_col, test_size=0.2, time_col=time_col
+                )
+            else:
+                X_train_split, X_test_split, y_train_split, y_test_split = split_random_stratified(
+                    df_clean, target_col, test_size=0.2, random_state=42
+                )
+
+            train_df = X_train_split.copy()
+            test_df = X_test_split.copy()
+            train_df[target_col] = y_train_split
+            test_df[target_col] = y_test_split
+            # The timestamp defines the split boundary and is not one-hot encoded
+            # as a high-cardinality model feature.
+            train_df = train_df.drop(columns=[time_col], errors="ignore")
+            test_df = test_df.drop(columns=[time_col], errors="ignore")
+
             fe_results = self.feature_engineer.execute(train_df, test_df, target_col)
             df_train_eng = fe_results.get('train_df', train_df)
             df_test_eng = fe_results.get('test_df', test_df)
             
-            X_train = df_train_eng.drop(columns=[target_col])
-            y_train = df_train_eng[target_col]
-            X_test = df_test_eng.drop(columns=[target_col])
-            y_test = df_test_eng[target_col]
+            # ModelEvaluationAgent owns fold-internal preprocessing. Feature
+            # engineering above remains available for diagnostics/reporting but
+            # its full-training-partition transforms are not passed into CV.
+            X_train = train_df.drop(columns=[target_col])
+            y_train = train_df[target_col]
+            X_test = test_df.drop(columns=[target_col])
+            y_test = test_df[target_col]
 
             # ---------------------------------------------------------
             # PHASE 4: Parallel ML Training & Statistical Validation
             # ---------------------------------------------------------
             self._log("\n[Orchestrator] Phase 4: Parallel ML Training & Statistical Validation...")
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-                future_ml = executor.submit(self.ml_evaluator.execute, X_train, X_test, y_train, y_test, is_classification)
+                future_ml = executor.submit(
+                    self.ml_evaluator.execute,
+                    X_train, X_test, y_train, y_test, is_classification,
+                    time_ordered=bool(time_col),
+                )
                 future_stats = executor.submit(self.statistical_analyst.execute, df_clean, target_col, {})
                 me_results = future_ml.result()
                 stat_results = future_stats.result()
@@ -315,8 +337,8 @@ fe_results, me_results, stat_results, viz_results, bi_results, ds_name, df_clean
         if not models_tested and 'name' in me:
              models_tested.append(ModelMetric(
                  name=me.get('name'), 
-                 cv_score=me.get('accuracy',0), 
-                 test_score=me.get('accuracy',0),
+                 cv_score=me.get('metrics', {}).get('cv_score_mean', 0.0),
+                 test_score=me.get('test_score'),
                  primary_metric_name=me.get('metric_name', 'Accuracy')
              ))
         
@@ -344,11 +366,11 @@ fe_results, me_results, stat_results, viz_results, bi_results, ds_name, df_clean
             num_columns=cols,
             dq_score=dq,
             missing_values=quality.get('missing_values', 0),
-            anomalies_removed=anomaly.get('anomalies_detected', 0),
+            anomalies_removed=anomaly.get('anomalies_detected', 0) if anomaly.get('removal_applied') else 0,
             features_engineered=fe.get('features_added', []),
             models_tested=models_tested,
             best_model=me.get('name', 'None'),
-            best_test_score=me.get('accuracy', 0.0),
+            best_test_score=me.get('test_score'),
             best_metric_name=me.get('metric_name', 'Accuracy'),
             important_factors=fe.get('optimal_features', []),
             insights=bi.get('insights', ['General insights established.']),
@@ -356,8 +378,8 @@ fe_results, me_results, stat_results, viz_results, bi_results, ds_name, df_clean
             business_interpretation=bi.get('business_interpretation', 'Model correlates features to outcome.'),
             financial_impact=bi.get('roi_projection', 'Not available from the supplied data.'),
             risks_limitations=bi.get('risks', ['Data quality dictates model reliability.']),
-            deployment_readiness=bi.get('deployment_readiness', 'Ready' if me.get('accuracy', 0) > 0.7 else 'Not Ready'),
-            final_recommendation=bi.get('recommendation', 'Proceed with pilot.' if me.get('accuracy', 0) > 0.7 else 'Hold deployment.'),
+            deployment_readiness=bi.get('deployment_readiness', 'Ready' if (me.get('test_score') is not None and me.get('test_score') > 0.7) else 'Not Ready'),
+            final_recommendation=bi.get('recommendation', 'Proceed with pilot.' if (me.get('test_score') is not None and me.get('test_score') > 0.7) else 'Hold deployment.'),
             next_steps=bi.get('recommendations', ['Monitor performance.']),
             charts=charts
         )

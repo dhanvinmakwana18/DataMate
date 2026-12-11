@@ -1,39 +1,42 @@
+"""Backward-compatible anomaly agent with opt-in row removal."""
+from __future__ import annotations
+
 import pandas as pd
-import numpy as np
-from sklearn.ensemble import IsolationForest
+
+from backend.agents.anomaly_precleaner import AnomalyPrecleaner
+
 
 class AnomalyDetector:
-    def __init__(self):
-        pass
-
     def detect_outliers(self, df: pd.DataFrame) -> dict:
-        """Uses Isolation Forest and IQR to detect multivariate and univariate anomalies."""
+        """Detect multivariate outliers without changing the input data."""
         print("[Anomaly Specialist] Scanning for critical outliers...")
-        num_df = df.select_dtypes(include=[np.number]).dropna()
-        if num_df.empty:
-            return {"anomalies_detected": 0, "indices": []}
-            
-        # Limit to 10k rows for performance
-        if len(num_df) > 10000:
-            num_df = num_df.sample(10000, random_state=42)
-            
-        iso = IsolationForest(contamination=0.01, random_state=42)
-        preds = iso.fit_predict(num_df)
-        
-        anomaly_indices = num_df.index[preds == -1].tolist()
+        diagnostics = AnomalyPrecleaner(contamination=0.01, random_state=42).detect(df)
         return {
-            "anomalies_detected": len(anomaly_indices),
-            "indices": anomaly_indices
+            "anomalies_detected": len(diagnostics["anomaly_indices"]),
+            "indices": diagnostics["anomaly_indices"],
+            "scores": diagnostics["scores"].tolist(),
         }
 
-    def flag_anomalies(self, df: pd.DataFrame, target_col: str) -> pd.DataFrame:
-        """Flags and removes severe outliers to protect downstream models."""
-        detection = self.detect_outliers(df)
-        df_clean = df.drop(index=detection["indices"], errors='ignore')
-        return df_clean, detection
+    def flag_anomalies(
+        self,
+        df: pd.DataFrame,
+        target_col: str,
+        remove: bool = False,
+    ) -> tuple[pd.DataFrame, dict]:
+        """Flag anomalies in metadata; remove them only when explicitly requested.
+
+        The target is excluded from anomaly fitting. By default the original
+        rows and schema are preserved for the subsequent leakage-safe split.
+        """
+        features = df.drop(columns=[target_col], errors="ignore")
+        detection = self.detect_outliers(features)
+        detection["removal_applied"] = bool(remove)
+        output = df.drop(index=detection["indices"], errors="ignore").copy() if remove else df.copy()
+        return output, detection
 
     def explain_anomaly(self, detection: dict) -> str:
-        count = detection["anomalies_detected"]
+        count = detection.get("anomalies_detected", 0)
         if count == 0:
             return "No critical anomalies detected."
-        return f"Detected and removed {count} multivariate outliers using Isolation Forest to prevent model degradation."
+        action = "removed" if detection.get("removal_applied") else "flagged"
+        return f"Detected and {action} {count} multivariate outliers for review."

@@ -203,13 +203,16 @@ class ModelEvaluationAgent:
         y_test,
         is_classification: bool,
         fast_mode: Optional[bool] = None,
+        time_ordered: bool = False,
     ) -> Dict[str, Any]:
         from sklearn.metrics import (
             accuracy_score, precision_score, recall_score, f1_score,
-            roc_auc_score, average_precision_score, confusion_matrix,
+            roc_auc_score, average_precision_score, confusion_matrix, cohen_kappa_score,
             r2_score, mean_squared_error, mean_absolute_error,
         )
-        from sklearn.model_selection import RandomizedSearchCV, ParameterGrid, StratifiedKFold, KFold
+        from sklearn.model_selection import (
+            RandomizedSearchCV, ParameterGrid, StratifiedKFold, KFold, TimeSeriesSplit,
+        )
         from sklearn.preprocessing import LabelEncoder
 
         use_fast = self.fast_mode if fast_mode is None else fast_mode
@@ -220,30 +223,40 @@ class ModelEvaluationAgent:
         if is_classification:
             models = self._get_classification_models() if fast_mode is None else self._get_classification_models(fast_mode=use_fast)
             
-            # CRITICAL FIX: Encode string targets so models like XGBoost don't crash
-            if y_train.dtype == object or y_train.dtype.name == 'category' or isinstance(y_train.iloc[0], str):
-                label_encoder = LabelEncoder()
-                y_train = pd.Series(label_encoder.fit_transform(y_train), index=y_train.index)
-                
-                # Handle unseen labels in test set safely
-                y_test_encoded = []
-                known_classes = set(label_encoder.classes_)
-                # We map unseen to the most frequent class for safety, or -1 (but XGBoost hates -1)
-                mode_class = pd.Series(y_train).mode()[0]
-                for val in y_test:
-                    if val in known_classes:
-                        y_test_encoded.append(label_encoder.transform([val])[0])
-                    else:
-                        y_test_encoded.append(mode_class)
-                y_test = pd.Series(y_test_encoded, index=y_test.index)
-                
-                label_mapping = {int(i): str(c) for i, c in enumerate(label_encoder.classes_)}
+            # Encode every classification target for consistent binary scoring
+            # and XGBoost compatibility. Unknown held-out classes remain unknown
+            # (-1) so they count as errors instead of being relabeled as majority.
+            label_encoder = LabelEncoder()
+            y_train = pd.Series(label_encoder.fit_transform(y_train), index=y_train.index)
+            known_classes = set(label_encoder.classes_)
+            y_test_encoded = [
+                int(label_encoder.transform([value])[0]) if value in known_classes else -1
+                for value in y_test
+            ]
+            y_test = pd.Series(y_test_encoded, index=y_test.index)
+            label_mapping = {int(i): str(c) for i, c in enumerate(label_encoder.classes_)}
+            label_mapping[-1] = "__unseen__"
 
-            cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
-            scoring_metric = 'accuracy'
+            from backend.agents.imbalance_detector import ImbalanceDetector
+            detector = ImbalanceDetector(minority_threshold=0.1)
+            imbalance_info = detector.analyze(y_train)
+            if imbalance_info['is_severe']:
+                for config in models.values():
+                    estimator = config['model']
+                    if 'class_weight' in estimator.get_params():
+                        estimator.set_params(class_weight='balanced')
+                    elif len(y_train.unique()) == 2 and 'scale_pos_weight' in estimator.get_params():
+                        counts = y_train.value_counts()
+                        estimator.set_params(scale_pos_weight=float(counts.max() / counts.min()))
+                scoring_metric = 'average_precision' if len(y_train.unique()) == 2 else 'f1_macro'
+            else:
+                scoring_metric = 'accuracy'
+
+            cv = TimeSeriesSplit(n_splits=3) if time_ordered else StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
         else:
             models = self._get_regression_models() if fast_mode is None else self._get_regression_models(fast_mode=use_fast)
-            cv = KFold(n_splits=3, shuffle=True, random_state=42)
+            imbalance_info = {'is_severe': False, 'recommended_metric': 'r2'}
+            cv = TimeSeriesSplit(n_splits=3) if time_ordered else KFold(n_splits=3, shuffle=True, random_state=42)
             scoring_metric = 'r2'
 
         best_model_name = None
@@ -267,11 +280,11 @@ class ModelEvaluationAgent:
                 mean_val = 0
             baseline_preds = [mean_val] * len(y_test)
             try:
-                baseline_metrics['r2'] = r2_score(y_test, baseline_preds)
+                baseline_metrics['r2'] = r2_score(y_test, baseline_preds) if len(y_test) >= 2 else None
                 baseline_metrics['mse'] = mean_squared_error(y_test, baseline_preds)
             except Exception:
-                baseline_metrics['r2'] = 0
-                baseline_metrics['mse'] = 0
+                baseline_metrics['r2'] = None
+                baseline_metrics['mse'] = None
 
         max_iters = 2 if use_fast else 3
         # n_jobs is a setting (DATAMATE_N_JOBS env; default 1 in sandbox, -1 locally).
@@ -280,21 +293,35 @@ class ModelEvaluationAgent:
         for name, config in models.items():
             if self.verbose:
                 print(f"Evaluating {name}...")
-            param_size = len(list(ParameterGrid(config['params'])))
+            from sklearn.pipeline import Pipeline
+            from backend.agents.preprocessing import make_tabular_preprocessor
+
+            # Raw-feature preprocessing is cloned inside every CV fold. This
+            # prevents imputation/encoding statistics from validation folds
+            # influencing model selection.
+            estimator = Pipeline([
+                ('preprocessor', make_tabular_preprocessor(X_train)),
+                ('model', config['model']),
+            ])
+            param_distributions = {f"model__{key}": value for key, value in config['params'].items()}
+            param_size = len(list(ParameterGrid(param_distributions)))
             n_iter = min(max_iters, param_size)
-            
+
             search = RandomizedSearchCV(
-                estimator=config['model'],
-                param_distributions=config['params'],
+                estimator=estimator,
+                param_distributions=param_distributions,
                 n_iter=n_iter,
                 cv=cv,
                 scoring=scoring_metric,
                 n_jobs=cv_n_jobs,
-                random_state=42
+                random_state=42,
+                error_score='raise',
             )
             
             try:
                 search.fit(X_train, y_train)
+                if not np.isfinite(search.best_score_):
+                    raise ValueError("Cross-validation produced a non-finite score.")
                 model = search.best_estimator_
                 y_pred = model.predict(X_test)
                 
@@ -312,6 +339,8 @@ class ModelEvaluationAgent:
                     metrics['precision'] = float(precision_score(y_test, y_pred, average='weighted', zero_division=0))
                     metrics['recall'] = float(recall_score(y_test, y_pred, average='weighted', zero_division=0))
                     metrics['f1'] = float(f1_score(y_test, y_pred, average='weighted', zero_division=0))
+                    metrics['f1_macro'] = float(f1_score(y_test, y_pred, average='macro', zero_division=0))
+                    metrics['cohen_kappa'] = float(cohen_kappa_score(y_test, y_pred))
                     metrics['confusion_matrix'] = confusion_matrix(y_test, y_pred).tolist()
                     metrics['class_distribution'] = y_train.value_counts().to_dict()
                     
@@ -320,39 +349,53 @@ class ModelEvaluationAgent:
                             y_prob = model.predict_proba(X_test)
                             if len(np.unique(y_test)) > 2:
                                 metrics['roc_auc'] = float(roc_auc_score(y_test, y_prob, multi_class='ovr'))
-                                # PR-AUC for multiclass is complex, skipping or using simple approach
-                                metrics['pr_auc'] = "N/A (Multiclass)"
+                                metrics['pr_auc'] = None
                             else:
                                 metrics['roc_auc'] = float(roc_auc_score(y_test, y_prob[:, 1]))
                                 metrics['pr_auc'] = float(average_precision_score(y_test, y_prob[:, 1]))
                         else:
-                            metrics['roc_auc'] = 0.0
-                            metrics['pr_auc'] = 0.0
+                            metrics['roc_auc'] = None
+                            metrics['pr_auc'] = None
                     except Exception:
-                        metrics['roc_auc'] = 0.0
-                        metrics['pr_auc'] = 0.0
+                        metrics['roc_auc'] = None
+                        metrics['pr_auc'] = None
 
-                    # Defensible best Selection: Prioritize CV Score to avoid test set overfitting
-                    selection_score = metrics['cv_score_mean'] * 0.7 + metrics['roc_auc'] * 0.3
+                    # Select on training-fold CV only. Held-out metrics are never
+                    # blended into model selection, and severe imbalance uses
+                    # PR-AUC/F1-macro rather than deceptive raw accuracy.
+                    selection_score = metrics['cv_score_mean']
                     
                     # Detect if accuracy is suspiciously high and variance is low
                     is_inflated = (metrics['accuracy'] > 0.98) and (metrics['cv_score_mean'] < 0.9)
                     metrics['potentially_inflated'] = bool(is_inflated)
 
                 else:
-                    metrics['r2'] = float(r2_score(y_test, y_pred))
+                    metrics['r2'] = float(r2_score(y_test, y_pred)) if len(y_test) >= 2 else None
                     metrics['mse'] = float(mean_squared_error(y_test, y_pred))
                     metrics['mae'] = float(mean_absolute_error(y_test, y_pred))
-                    
+                    from backend.agents.model_paradigm_selector import residual_diagnostics
+                    metrics['residuals'] = residual_diagnostics(
+                        np.asarray(y_test, dtype=float), np.asarray(y_pred, dtype=float)
+                    )
+
                     selection_score = metrics['cv_score_mean']
                     
-                    is_inflated = (metrics['r2'] > 0.98) and (metrics['cv_score_mean'] < 0.9)
+                    is_inflated = (metrics['r2'] is not None and metrics['r2'] > 0.98) and (metrics['cv_score_mean'] < 0.9)
                     metrics['potentially_inflated'] = bool(is_inflated)
 
                 metrics['baseline_performance'] = baseline_metrics
+                if scoring_metric == 'average_precision':
+                    primary_test_score = metrics.get('pr_auc')
+                elif scoring_metric == 'f1_macro':
+                    primary_test_score = metrics.get('f1_macro')
+                elif scoring_metric == 'accuracy':
+                    primary_test_score = metrics.get('accuracy')
+                else:
+                    primary_test_score = metrics.get('r2')
+                metrics['primary_test_score'] = primary_test_score
 
                 if self.verbose:
-                    print(f"{name} CV Score: {metrics['cv_score_mean']:.4f}, Test Score: {metrics.get('accuracy', metrics.get('r2')):.4f}")
+                    print(f"{name} CV Score: {metrics['cv_score_mean']:.4f}, Test {scoring_metric}: {primary_test_score}")
 
                 if selection_score > best_score:
                     best_score = selection_score
@@ -363,7 +406,7 @@ class ModelEvaluationAgent:
                 all_models.append({
                     'name': name,
                     'cv_score': metrics.get('cv_score_mean', 0.0),
-                    'test_score': metrics.get('accuracy', metrics.get('r2', 0.0)),
+                    'test_score': primary_test_score,
                     'metrics': metrics
                 })
 
@@ -381,12 +424,14 @@ class ModelEvaluationAgent:
             'name': best_model_name if best_model_name else "None",
             'metrics': best_metrics,
             'accuracy': best_metrics.get('accuracy', 0.0), # Maintained for legacy compatibility
-            'auc': best_metrics.get('roc_auc', 0.0),
+            'test_score': best_metrics.get('primary_test_score'),
+            'auc': best_metrics.get('roc_auc'),
             'all_models': all_models,
             'failed_models': failed_models,
             'label_mapping': label_mapping,
             'task_type': 'Classification' if is_classification else 'Regression',
-            'metric_name': 'Accuracy' if is_classification else 'r2'
+            'metric_name': scoring_metric,
+            'imbalance_info': imbalance_info,
         }
 
         return result

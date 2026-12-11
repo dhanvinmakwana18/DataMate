@@ -4,7 +4,7 @@ from typing import List, Dict, Optional, Any
 class ModelMetric(BaseModel):
     name: str
     cv_score: float
-    test_score: float
+    test_score: Optional[float] = None
     primary_metric_name: str = "Accuracy" # can be RMSE, Silhouette, etc.
 
 class ChartData(BaseModel):
@@ -35,7 +35,7 @@ class ReportContext(BaseModel):
     # Model Evaluation
     models_tested: List[ModelMetric] = Field(default_factory=list)
     best_model: str = "None"
-    best_test_score: float = 0.0
+    best_test_score: Optional[float] = None
     best_metric_name: str = "Score"
     important_factors: List[str] = Field(default_factory=list)
     

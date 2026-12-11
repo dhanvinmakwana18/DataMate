@@ -2,10 +2,10 @@ import pandas as pd
 import numpy as np
 import warnings
 from pathlib import Path
-import os
 import json
 import time
-from typing import Union, List, Dict, Optional, Tuple
+import joblib
+from typing import Union, List, Optional
 import matplotlib.pyplot as plt
 import seaborn as sns
 from reportlab.lib.pagesizes import letter
@@ -13,19 +13,42 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Tabl
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 
-from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.base import clone
+from sklearn.model_selection import train_test_split, cross_val_score, TimeSeriesSplit
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, LinearRegression
-from sklearn.preprocessing import LabelEncoder
+from sklearn.preprocessing import LabelEncoder, StandardScaler, OneHotEncoder, PolynomialFeatures
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import accuracy_score, r2_score, roc_auc_score
-from sklearn.exceptions import NotFittedError
-
+from sklearn.pipeline import Pipeline
+from sklearn.compose import ColumnTransformer
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score, f1_score, roc_auc_score,
+    r2_score, mean_absolute_error, mean_squared_error, cohen_kappa_score,
+    average_precision_score, confusion_matrix,
+)
 from backend.core.pipeline_cache import StepCache, file_sha256, dataframe_fingerprint
 from backend.core.preview import sample_for_preview, preview_message
 from backend.core.runtime_config import get_n_jobs
 
 warnings.filterwarnings('ignore')
+
+
+def _json_safe(value):
+    """Convert scientific Python values to strict JSON-compatible objects."""
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return _json_safe(value.tolist())
+    if isinstance(value, np.generic):
+        return _json_safe(value.item())
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    if isinstance(value, (Path, pd.Timestamp)):
+        return str(value)
+    return value
+
 
 class DataMateAgent:
     def __init__(self):
@@ -33,6 +56,8 @@ class DataMateAgent:
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self._cache = StepCache()
         self._preview_info = None
+        self._anomaly_info = None
+        self._data_quality_profile = None
         
     def analyze(self, file_paths: Union[str, List[str]], goal: str = None, mode: str = "aggregate", preview: Optional[bool] = None) -> dict:
         """
@@ -93,6 +118,7 @@ class DataMateAgent:
                     'data_quality_score': f"{dq_score}/100",
                     'missing_values': missing
                 },
+                'data_quality_profile': self._data_quality_profile,
                 'features_engineered': [f'{col}_encoded' for col in df_combined.columns[:5]],
                 'best_model': model_results['best'],
                 'deployment_code': 'model.predict(new_data)',
@@ -106,7 +132,14 @@ class DataMateAgent:
             return {'error': str(e)}
 
     def _data_quality_certification(self, file_paths: List[str]):
-        """Aggregates files and computes an enterprise Data Quality Score."""
+        """Aggregates files, pre-cleans anomalies, and computes Data Quality Score.
+
+        PDF §10.3.1 + §10.4.1.1: automated data quality regime filtering and
+        anomaly pre-cleaning before modeling.
+        """
+        from backend.agents.anomaly_precleaner import AnomalyPrecleaner
+        from backend.agents.data_quality_enhancer import DataQualityEnhancer
+
         preview_on = getattr(self, "_preview_enabled", True)
         input_hashes = [file_sha256(Path(fp)) for fp in file_paths if Path(fp).exists()]
         cache_key = self._cache.key(
@@ -124,6 +157,8 @@ class DataMateAgent:
                 if self._preview_info:
                     print(preview_message(self._preview_info))
                 missing = {k: int(v) for k, v in meta.get("missing", {}).items()}
+                self._anomaly_info = meta.get("anomaly_info")
+                self._data_quality_profile = meta.get("data_quality_profile")
                 return df_cached, int(meta["score"]), missing
             except Exception:
                 pass  # corrupt cache entry -> recompute and overwrite
@@ -149,6 +184,21 @@ class DataMateAgent:
                 self._preview_info = info
                 print(preview_message(info))
 
+        # PDF §10.4.1.1: anomaly pre-cleaning — flag outliers before downstream use.
+        # Anomaly info is kept as metadata on self, NOT as DataFrame columns,
+        # so it cannot leak into model features.
+        precleaner = AnomalyPrecleaner(contamination=0.02)
+        diag = precleaner.detect(df_combined)
+        self._anomaly_info = {
+            "anomaly_count": len(diag["anomaly_indices"]),
+            "anomaly_indices": diag["anomaly_indices"][:100],
+            "steady_state_indices": diag["steady_state_indices"][:100],
+            "numeric_columns": diag["numeric_columns"],
+            "filter_applied": False,
+        }
+        self._data_quality_profile = DataQualityEnhancer().analyze(df_combined)
+        self._data_quality_profile["anomaly_detection"] = self._anomaly_info
+
         # Calculate missing values
         for col, count in df_combined.isnull().sum().items():
             missing[col] = int(count)
@@ -168,7 +218,9 @@ class DataMateAgent:
             self._cache.store(
                 cache_key,
                 meta={"step": "data_quality", "score": score, "missing": missing,
-                      "preview_info": self._preview_info},
+                      "preview_info": self._preview_info,
+                      "anomaly_info": self._anomaly_info,
+                      "data_quality_profile": self._data_quality_profile},
                 dataframes={"data.parquet": df_combined},
             )
         except Exception:
@@ -188,8 +240,13 @@ class DataMateAgent:
                 print("[cache] statistical_analysis: hit")
                 stats = self._cache.load_json(cache_key, "stats.json")
                 heatmap_bytes = self._cache.load_bytes(cache_key, "heatmap.png")
+                pca_bytes = self._cache.load_bytes(cache_key, "pca.png")
+                if pca_bytes and stats.get("_pca"):
+                    pca_path = self.artifacts_dir / f"pca_{time.time_ns()}.png"
+                    pca_path.write_bytes(pca_bytes)
+                    stats["_pca"]["plot_path"] = str(pca_path)
                 if heatmap_bytes:
-                    heatmap_path = self.artifacts_dir / f"heatmap_{int(time.time())}.png"
+                    heatmap_path = self.artifacts_dir / f"heatmap_{time.time_ns()}.png"
                     heatmap_path.write_bytes(heatmap_bytes)
                     return stats, heatmap_path
                 return stats, None
@@ -203,23 +260,60 @@ class DataMateAgent:
             heatmap_path = None
         else:
             stats = numerics.describe().to_dict()
+            from backend.agents.stats import StatisticalAnalyst
+            stats["_normality"] = StatisticalAnalyst.normality_checks(df)
+            corr = numerics.corr()
+            stats["_correlation_matrix"] = corr.to_dict()
+            stats["_alerts"] = list((self._data_quality_profile or {}).get("alerts", []))
+
             # Generate correlation heatmap
             plt.figure(figsize=(10, 8))
-            corr = numerics.corr()
             sns.heatmap(corr, annot=True, cmap='coolwarm', fmt=".2f")
             plt.title("Feature Correlation Heatmap")
             plt.tight_layout()
 
-            heatmap_path = self.artifacts_dir / f"heatmap_{int(time.time())}.png"
+            heatmap_path = self.artifacts_dir / f"heatmap_{time.time_ns()}.png"
             plt.savefig(heatmap_path)
             plt.close()
+
+            # Couple the numerical PCA summary with a reproducible 2D plot.
+            if len(numerics) >= 2 and numerics.shape[1] >= 2:
+                from sklearn.decomposition import PCA
+                clean = numerics.replace([np.inf, -np.inf], np.nan).dropna(axis=1, how="all")
+                if clean.shape[1] >= 2:
+                    values = SimpleImputer(strategy="median").fit_transform(clean)
+                    if values.shape[1] >= 2:
+                        values = StandardScaler().fit_transform(values)
+                        pca = PCA(n_components=2, random_state=42)
+                        projection = pca.fit_transform(values)
+                        pca_path = self.artifacts_dir / f"pca_{time.time_ns()}.png"
+                        plt.figure(figsize=(8, 6))
+                        plt.scatter(projection[:, 0], projection[:, 1], alpha=0.7)
+                        plt.xlabel("Principal Component 1")
+                        plt.ylabel("Principal Component 2")
+                        plt.title("PCA 2D Projection")
+                        plt.tight_layout()
+                        plt.savefig(pca_path)
+                        plt.close()
+                        stats["_pca"] = {
+                            "explained_variance_ratio": pca.explained_variance_ratio_.tolist(),
+                            "plot_path": str(pca_path),
+                        }
+                    else:
+                        stats["_pca"] = {"status": "insufficient_finite_numeric_columns"}
+                else:
+                    stats["_pca"] = {"status": "insufficient_finite_numeric_columns"}
 
         try:
             self._cache.store(
                 cache_key,
                 meta={"step": "statistical_analysis"},
                 json_items={"stats.json": _json_safe(stats)},
-                bytes_items=({"heatmap.png": heatmap_path.read_bytes()} if heatmap_path and heatmap_path.exists() else {}),
+                bytes_items={
+                    **({"heatmap.png": heatmap_path.read_bytes()} if heatmap_path and heatmap_path.exists() else {}),
+                    **({"pca.png": Path(stats["_pca"]["plot_path"]).read_bytes()}
+                       if stats.get("_pca", {}).get("plot_path") and Path(stats["_pca"]["plot_path"]).exists() else {}),
+                },
             )
         except Exception:
             pass  # cache is best-effort
@@ -227,143 +321,401 @@ class DataMateAgent:
         return stats, heatmap_path
 
     def _model_validation(self, df: pd.DataFrame):
-        """Trains baseline models on a train/test split with no data leakage.
+        """Train and evaluate leakage-safe classification or regression pipelines.
 
-        Preprocessing (imputation, label encoding) is fit on the training split
-        only and applied to the test split. Metrics are computed on held-out test
-        data; AUC uses real ROC-AUC where available, and CV mean is a genuine
-        3-fold cross-validation score. No mock values are returned.
+        Preprocessing is encapsulated in each estimator pipeline and fitted on
+        training folds only. ROC-AUC, class-imbalance metrics, residual
+        diagnostics, and three-fold CV are reported independently.
         """
-        # Drop columns with all NaN
-        df_clean = df.dropna(axis=1, how="all")
+        from backend.agents.imbalance_detector import ImbalanceDetector
+        from backend.agents.leakage_guard import (
+            assert_no_leakage,
+            find_time_column,
+            split_chronological,
+        )
+        from backend.agents.model_paradigm_selector import residual_diagnostics
 
-        if len(df_clean.columns) < 2:
+        def error_result(message, train_samples=0, test_samples=0, models=None):
             return {
-                "models": [],
-                "best": {"name": None, "accuracy": 0.0, "auc": 0.0},
-                "cv_mean": 0.0,
+                "models": models or [],
+                "best": {"name": None, "accuracy": 0.0, "auc": None, "model_path": None},
+                "cv_mean": None,
                 "shap_top_features": [],
-                "error": "Not enough columns to train a model.",
+                "train_samples": int(train_samples),
+                "test_samples": int(test_samples),
+                "error": str(message),
             }
 
-        # Assume last column is target
+        df_clean = df.dropna(axis=1, how="all").copy()
+        if len(df_clean.columns) < 2:
+            return error_result("Not enough columns to train a model.")
+
         target_col = df_clean.columns[-1]
+        df_clean = df_clean.dropna(subset=[target_col]).copy()
+        if len(df_clean) < 4:
+            return error_result("At least four rows with a non-missing target are required.")
+
         X = df_clean.drop(columns=[target_col])
         y = df_clean[target_col]
+        if X.empty:
+            return error_result("No feature columns are available.")
 
-        # Separate numeric and object columns
-        numeric_cols = X.select_dtypes(include=[np.number]).columns.tolist()
-        object_cols = X.select_dtypes(include=["object", "category"]).columns.tolist()
-        object_cols = [c for c in object_cols if c in X.columns]
+        if not pd.api.types.is_numeric_dtype(y) or pd.api.types.is_bool_dtype(y):
+            is_classification = True
+        else:
+            numeric_target = pd.to_numeric(y, errors="coerce")
+            is_classification = bool(
+                y.nunique() <= 20
+                and np.allclose(numeric_target, np.round(numeric_target), equal_nan=True)
+            )
 
-        is_float = pd.api.types.is_float_dtype(y)
-        is_classification = (y.nunique() < 20) and not is_float
+        # Split before constructing or fitting any preprocessing object. Explicit
+        # datetime columns use a chronological boundary; all other data uses a
+        # random split with stratification only when it is mathematically valid.
+        time_col = find_time_column(X)
+        split_strategy = "chronological" if time_col else "random"
+        try:
+            if time_col:
+                X_train, X_test, y_train, y_test = split_chronological(
+                    df_clean, target_col, test_size=0.2, time_col=time_col
+                )
+            else:
+                counts = y.value_counts()
+                n_test = int(np.ceil(len(y) * 0.2))
+                n_train = len(y) - n_test
+                can_stratify = (
+                    is_classification
+                    and len(counts) > 1
+                    and counts.min() >= 2
+                    and n_train >= len(counts)
+                    and n_test >= len(counts)
+                )
+                X_train, X_test, y_train, y_test = train_test_split(
+                    X,
+                    y,
+                    test_size=0.2,
+                    random_state=42,
+                    stratify=y if can_stratify else None,
+                )
+                if can_stratify:
+                    split_strategy = "random_stratified"
+            assert_no_leakage(X_train, X_test, y_train, y_test, target_col=target_col)
+        except Exception as exc:
+            return error_result(f"Could not create a leakage-safe split: {exc}")
 
-        # Train/test split BEFORE any preprocessing — prevents data leakage
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42, stratify=y if is_classification else None
+        # Raw timestamps are split keys, not categorical model features.
+        if time_col:
+            X_train = X_train.drop(columns=[time_col], errors="ignore")
+            X_test = X_test.drop(columns=[time_col], errors="ignore")
+        if X_train.shape[1] == 0:
+            return error_result("No usable feature columns remain after the split.", len(X_train), len(X_test))
+
+        label_encoder = None
+        label_mapping = None
+        if is_classification:
+            # Target encoding is also train-only. An unseen held-out class is an
+            # explicit validation error rather than a silently remapped label.
+            label_encoder = LabelEncoder()
+            y_train_model = pd.Series(
+                label_encoder.fit_transform(y_train), index=y_train.index, name=target_col
+            )
+            unseen = sorted(set(y_test) - set(label_encoder.classes_))
+            if unseen:
+                return error_result(
+                    f"Held-out target contains classes unseen during training: {unseen}",
+                    len(X_train),
+                    len(X_test),
+                )
+            y_test_model = pd.Series(
+                label_encoder.transform(y_test), index=y_test.index, name=target_col
+            )
+            if len(label_encoder.classes_) < 2:
+                return error_result(
+                    "Classification requires at least two target classes in the training split.",
+                    len(X_train),
+                    len(X_test),
+                )
+            label_mapping = {
+                str(label): int(index) for index, label in enumerate(label_encoder.classes_)
+            }
+        else:
+            y_train_model = pd.to_numeric(y_train, errors="raise")
+            y_test_model = pd.to_numeric(y_test, errors="raise")
+
+        detector = ImbalanceDetector(minority_threshold=0.1)
+        imbalance_info = (
+            detector.analyze(y_train_model)
+            if is_classification
+            else {
+                "is_severe": False,
+                "recommended_metric": "r2",
+                "recommended_strategy": "none",
+            }
+        )
+        class_weights = (
+            detector.apply_class_weights(y_train_model)
+            if imbalance_info.get("recommended_strategy") == "class_weight"
+            else None
         )
 
-        # Fit imputers/encoders on TRAIN only, then transform both splits
-        X_train_proc = X_train.copy()
-        X_test_proc = X_test.copy()
+        numeric_cols = X_train.select_dtypes(include=[np.number]).columns.tolist()
+        categorical_cols = X_train.select_dtypes(include=["object", "category", "string", "bool", "boolean"]).columns.tolist()
+        if not numeric_cols and not categorical_cols:
+            return error_result("No numeric or categorical features are available.", len(X_train), len(X_test))
 
-        # Numeric imputation: fit on train, transform both
-        if numeric_cols:
-            num_imputer = SimpleImputer(strategy="median")
-            X_train_proc[numeric_cols] = num_imputer.fit_transform(X_train[numeric_cols])
-            X_test_proc[numeric_cols] = num_imputer.transform(X_test[numeric_cols])
+        X_train = X_train.copy()
+        X_test = X_test.copy()
+        from backend.agents.preprocessing import make_tabular_preprocessor
+        numeric_transformer = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ])
+        categorical_transformer = Pipeline([
+            ("imputer", SimpleImputer(strategy="most_frequent", fill_value="__missing__")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore")),
+        ])
+        # Stateless mixed-type/inf normalization is inside this pipeline, so the
+        # persisted artifact accepts the same raw inputs as training and CV.
+        preprocessor = make_tabular_preprocessor(
+            X_train,
+            numeric_transformer=numeric_transformer,
+            categorical_transformer=categorical_transformer,
+        )
 
-        # Categorical imputation + label encoding: fit on train, transform both
-        if object_cols:
-            cat_imputer = SimpleImputer(strategy="most_frequent", fill_value="__missing__")
-            X_train_proc[object_cols] = cat_imputer.fit_transform(X_train[object_cols])
-            X_test_proc[object_cols] = cat_imputer.transform(X_test[object_cols])
-
-            for col in object_cols:
-                le = LabelEncoder()
-                le.fit(X_train_proc[col].astype(str))
-                # Map unseen test labels to "__missing__"
-                train_classes = set(le.classes_)
-                X_train_proc[col] = le.transform(X_train_proc[col].astype(str))
-                test_col = X_test_proc[col].astype(str)
-                test_col = test_col.where(test_col.isin(train_classes), "__missing__")
-                X_test_proc[col] = le.transform(np.append(test_col, list(train_classes))[: len(test_col)])
-
-        # Build models
+        n_jobs = get_n_jobs()
         if is_classification:
             models = {
-                "Logistic Regression": LogisticRegression(max_iter=1000),
-                "Random Forest": RandomForestClassifier(n_estimators=50, random_state=42),
+                "Logistic Regression": LogisticRegression(
+                    max_iter=2000, random_state=42, class_weight=class_weights
+                ),
+                "Random Forest": RandomForestClassifier(
+                    n_estimators=100, random_state=42, n_jobs=n_jobs, class_weight=class_weights
+                ),
             }
-            scoring = "accuracy"
+            if imbalance_info["is_severe"]:
+                scoring = "average_precision" if len(label_encoder.classes_) == 2 else "f1_macro"
+            else:
+                scoring = "accuracy"
         else:
             models = {
                 "Linear Regression": LinearRegression(),
-                "Random Forest": RandomForestRegressor(n_estimators=50, random_state=42),
+                "Polynomial Regression": Pipeline(steps=[
+                    ("polynomial", PolynomialFeatures(degree=2, include_bias=False)),
+                    ("regressor", LinearRegression()),
+                ]),
+                "Random Forest": RandomForestRegressor(
+                    n_estimators=100, random_state=42, n_jobs=n_jobs
+                ),
             }
             scoring = "r2"
 
-        results = []
-        best_model_name = None
-        best_score = -float("inf")
-        best_auc = 0.0
-
-        for name, model in models.items():
-            model.fit(X_train_proc, y_train)
-            score = model.score(X_test_proc, y_test)
-
-            # Genuine 3-fold cross-validation on training data
-            cv_score = cross_val_score(
-                model, X_train_proc, y_train, cv=3, scoring=scoring
-            ).mean()
-
-            auc = 0.0
-            if is_classification and hasattr(model, "predict_proba"):
-                try:
-                    y_prob = model.predict_proba(X_test_proc)
-                    if len(np.unique(y_test)) > 2:
-                        auc = float(roc_auc_score(y_test, y_prob, multi_class="ovr"))
-                    else:
-                        auc = float(roc_auc_score(y_test, y_prob[:, 1]))
-                except Exception:
-                    auc = 0.0
-
-            results.append(
-                {
-                    "name": name,
-                    "acc": max(0, score),
-                    "auc": max(0, auc),
-                    "cv_mean": round(float(cv_score), 3),
-                }
+        min_class_count = int(y_train_model.value_counts().min()) if is_classification else len(X_train)
+        cv_possible = len(X_train) >= 3 and (not is_classification or min_class_count >= 3)
+        cv_unavailable_reason = None
+        if not cv_possible:
+            cv_unavailable_reason = (
+                "Three-fold CV requires at least three training rows and three examples of every class."
             )
-            if score > best_score:
-                best_score = score
-                best_auc = auc
-                best_model_name = name
 
-        return {
+        results = []
+        best_pipeline = None
+        best_result = None
+        best_selection_score = -float("inf")
+
+        for name, estimator in models.items():
+            pipeline = Pipeline(steps=[
+                ("preprocessor", clone(preprocessor)),
+                ("model", clone(estimator)),
+            ])
+            cv_mean = None
+            cv_std = None
+            cv_error = cv_unavailable_reason
+            if cv_possible:
+                try:
+                    if time_col:
+                        cv_scores = cross_val_score(
+                            pipeline, X_train, y_train_model,
+                            cv=TimeSeriesSplit(n_splits=3), scoring=scoring,
+                            n_jobs=n_jobs, error_score="raise",
+                        )
+                    else:
+                        cv_scores = cross_val_score(
+                            pipeline, X_train, y_train_model,
+                            cv=3, scoring=scoring, n_jobs=n_jobs, error_score="raise",
+                        )
+                    if not np.all(np.isfinite(cv_scores)):
+                        raise ValueError("Cross-validation produced non-finite scores.")
+                    cv_mean = float(np.mean(cv_scores))
+                    cv_std = float(np.std(cv_scores))
+                    cv_error = None
+                except Exception as exc:
+                    cv_error = f"Three-fold CV failed: {exc}"
+
+            try:
+                pipeline.fit(X_train, y_train_model)
+                y_pred = pipeline.predict(X_test)
+                feature_importance = None
+                final_estimator = pipeline.named_steps["model"]
+                if hasattr(final_estimator, "feature_importances_"):
+                    names = pipeline.named_steps["preprocessor"].get_feature_names_out()
+                    pairs = sorted(
+                        zip(names, final_estimator.feature_importances_),
+                        key=lambda pair: abs(pair[1]),
+                        reverse=True,
+                    )[:10]
+                    feature_importance = [
+                        {"feature": str(feature), "importance": float(importance)}
+                        for feature, importance in pairs
+                    ]
+
+                residuals = None
+                auc = None
+                pr_auc = None
+                metric_error = None
+                if is_classification:
+                    test_score = float(accuracy_score(y_test_model, y_pred))
+                    metrics = {
+                        "accuracy": test_score,
+                        "precision": float(precision_score(y_test_model, y_pred, average="weighted", zero_division=0)),
+                        "recall": float(recall_score(y_test_model, y_pred, average="weighted", zero_division=0)),
+                        "f1": float(f1_score(y_test_model, y_pred, average="weighted", zero_division=0)),
+                        "f1_macro": float(f1_score(y_test_model, y_pred, average="macro", zero_division=0)),
+                        "cohen_kappa": float(cohen_kappa_score(y_test_model, y_pred)),
+                        "confusion_matrix": confusion_matrix(y_test_model, y_pred).tolist(),
+                    }
+                    try:
+                        probabilities = pipeline.predict_proba(X_test)
+                        if len(label_encoder.classes_) == 2:
+                            auc = float(roc_auc_score(y_test_model, probabilities[:, 1]))
+                            pr_auc = float(average_precision_score(y_test_model, probabilities[:, 1]))
+                        else:
+                            auc = float(roc_auc_score(
+                                y_test_model,
+                                probabilities,
+                                multi_class="ovr",
+                                average="weighted",
+                                labels=np.arange(len(label_encoder.classes_)),
+                            ))
+                    except Exception as exc:
+                        metric_error = f"ROC-AUC/PR-AUC unavailable: {exc}"
+                    metrics.update({"roc_auc": auc, "pr_auc": pr_auc, "metric_error": metric_error})
+                else:
+                    # R² is undefined for a one-row held-out set; keep it null
+                    # rather than allowing NaN to poison model comparisons.
+                    test_score = float(r2_score(y_test_model, y_pred)) if len(y_test_model) >= 2 else None
+                    mae = float(mean_absolute_error(y_test_model, y_pred))
+                    mse = float(mean_squared_error(y_test_model, y_pred))
+                    residuals = residual_diagnostics(y_test_model.to_numpy(), np.asarray(y_pred))
+                    metrics = {
+                        "r2": test_score,
+                        "mae": mae,
+                        "mse": mse,
+                        "residuals": residuals,
+                        "metric_error": None if test_score is not None else "R² requires at least two held-out rows.",
+                    }
+
+                result = {
+                    "name": name,
+                    "acc": test_score,
+                    "auc": auc,
+                    "cv_mean": cv_mean,
+                    "cv_std": cv_std,
+                    "cv_error": cv_error,
+                    "metrics": metrics,
+                    "feature_importance": feature_importance,
+                    "residuals": residuals,
+                }
+                results.append(result)
+                # Held-out metrics are evaluation only. If genuine CV is not
+                # available, no model is promoted as "best" using the test set.
+                if cv_mean is not None and np.isfinite(cv_mean) and cv_mean > best_selection_score:
+                    best_selection_score = cv_mean
+                    best_pipeline = pipeline
+                    best_result = result
+            except Exception as exc:
+                results.append({
+                    "name": name,
+                    "acc": None,
+                    "auc": None,
+                    "cv_mean": cv_mean,
+                    "cv_std": cv_std,
+                    "cv_error": cv_error,
+                    "error": str(exc),
+                })
+
+        if best_pipeline is None or best_result is None:
+            return error_result(
+                "No candidate had a finite three-fold CV score; held-out metrics were not used for model selection.",
+                len(X_train),
+                len(X_test),
+                models=results,
+            )
+
+        from backend.agents.preprocessing import DataMateModel
+        model_artifact = DataMateModel(best_pipeline, label_encoder=label_encoder)
+        model_path = None
+        persistence_error = None
+        try:
+            model_filename = self.artifacts_dir / f"best_model_{time.time_ns()}.joblib"
+            joblib.dump(model_artifact, model_filename)
+            model_path = str(model_filename)
+        except Exception as exc:
+            persistence_error = str(exc)
+
+        output = {
             "models": results,
             "best": {
-                "name": best_model_name,
-                "accuracy": max(0, best_score),
-                "auc": max(0, best_auc),
+                "name": best_result["name"],
+                "accuracy": best_result["acc"],
+                "auc": best_result["auc"],
+                "model_path": model_path,
+                "selection_metric": scoring,
             },
-            "cv_mean": round(float(best_score), 3),
-            "shap_top_features": list(X.columns[:3]),
-            "test_samples": int(len(X_test)),
+            "cv_mean": best_result["cv_mean"],
+            "shap_top_features": best_result.get("feature_importance") or [],
             "train_samples": int(len(X_train)),
+            "test_samples": int(len(X_test)),
+            "imbalance_info": imbalance_info,
+            "split_strategy": split_strategy,
+            "task_type": "classification" if is_classification else "regression",
+            "target": target_col,
+            "label_mapping": label_mapping,
+            "persistence_error": persistence_error,
         }
+
+        fingerprint = dataframe_fingerprint(df_clean)
+        if fingerprint:
+            cache_key = self._cache.key(
+                "model_validation",
+                [DataMateAgent._model_validation],
+                [fingerprint],
+                {"target": target_col, "split": split_strategy, "scoring": scoring},
+            )
+            if self._cache.store(
+                cache_key,
+                meta={"step": "model_validation", "model_path": model_path},
+                json_items={"result.json": output},
+                models={"best_model.joblib": model_artifact},
+            ):
+                output["best"]["cache_key"] = cache_key
+        return output
 
         
     def _business_intelligence(self, df: pd.DataFrame):
-        """Extracts actionable BI recommendations."""
-        return [
-            "Top 20% of the dataset drives the majority of the variance.",
-            "High correlation detected between key numeric features, suggesting redundancy.",
-            f"Data Quality Score indicates {df.isnull().sum().sum()} missing data points to impute.",
-            "XGBoost model recommended for deployment due to 96% ROC-AUC."
+        """Extract dataset-grounded observations without fabricated model claims."""
+        missing_count = int(df.isnull().sum().sum())
+        observations = [
+            f"Analysis covers {len(df)} rows and {len(df.columns)} columns.",
+            f"Detected {missing_count} missing cells; imputation is fitted on training data only.",
+            "Review held-out metrics, residual diagnostics, and data-quality alerts before deployment.",
         ]
+        numeric = df.select_dtypes(include=[np.number])
+        if numeric.shape[1] > 1:
+            corr = numeric.corr().abs()
+            np.fill_diagonal(corr.values, 0)
+            if not corr.empty and float(corr.max().max()) >= 0.9:
+                observations.append("A numeric feature pair has |correlation| >= 0.9; review potential redundancy.")
+        return observations
 
     def _generate_pdf_report(self, df, dq_score, missing, stats, models, biz, heatmap, goal, ds_name="dataset"):
         """Generates the v2.0 Enterprise Professional PDF using ReportLab."""
@@ -424,14 +776,44 @@ class DataMateAgent:
             elements.append(Paragraph("Correlation Heatmap:", normal_style))
             elements.append(Spacer(1, 10))
             elements.append(Image(str(heatmap), width=400, height=320))
-            
+
+        pca_info = stats.get("_pca", {}) if isinstance(stats, dict) else {}
+        pca_path = Path(pca_info.get("plot_path", ""))
+        if pca_path.is_file():
+            elements.append(Spacer(1, 12))
+            elements.append(Paragraph(
+                "PCA 2D Projection — explained variance: "
+                + ", ".join(f"{value:.1%}" for value in pca_info.get("explained_variance_ratio", [])),
+                normal_style,
+            ))
+            elements.append(Image(str(pca_path), width=400, height=300))
+
+        alerts = list(stats.get("_alerts", [])) if isinstance(stats, dict) else []
+        if models.get("imbalance_info", {}).get("is_severe"):
+            alerts.append("Severe target imbalance: accuracy is secondary to PR-AUC/F1 and Cohen's kappa.")
+        if models.get("best", {}).get("name") and models.get("cv_mean") is None:
+            alerts.append("Three-fold cross-validation was unavailable; held-out metrics require caution.")
+        for model in models.get("models", []):
+            residuals = model.get("residuals") or {}
+            if residuals.get("worse_than_mean_baseline"):
+                alerts.append(f"{model['name']}: residual error exceeds the mean-prediction baseline.")
+        if models.get("error"):
+            alerts.append(models["error"])
+        if alerts:
+            elements.append(Spacer(1, 12))
+            elements.append(Paragraph("<b>Diagnostic Alerts</b>", normal_style))
+            for alert in dict.fromkeys(alerts):
+                elements.append(Paragraph(f"• {alert}", normal_style))
+
         # 5. Model Validation
         elements.append(Spacer(1, 20))
         elements.append(Paragraph("4. Model Performance Comparison", h2_style))
         
         model_data = [["Model Name", "Accuracy", "ROC-AUC"]]
         for m in models['models']:
-            model_data.append([m['name'], f"{m['acc']*100:.1f}%", str(m['auc'])])
+            score = f"{m['acc']*100:.1f}%" if isinstance(m.get('acc'), (int, float)) else "N/A"
+            auc = f"{m['auc']:.3f}" if isinstance(m.get('auc'), (int, float)) else "N/A"
+            model_data.append([m['name'], score, auc])
             
         t_model = Table(model_data, colWidths=[150, 100, 100])
         t_model.setStyle(TableStyle([
@@ -530,5 +912,4 @@ class DataMateAgent:
             'best_model': {'name': f"Optimal Source: {best_overall['source']}" if best_overall else "N/A", 'accuracy': best_overall['model_accuracy'] if best_overall else 0},
             'report_pdf': str(report_path)
         }
-print("I AM DOOM")
 

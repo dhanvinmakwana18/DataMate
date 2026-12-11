@@ -31,18 +31,15 @@ class DataQualitySpecialist:
         issues = self.detect_issues(df)
         fixes = self.suggest_fixes(issues)
         
-        # Actually perform a basic clean for downstream agents
-        df_clean = df.drop_duplicates()
-        # Basic median/mode imputation
-        for col in df_clean.columns:
-            if df_clean[col].isnull().sum() > 0:
-                if pd.api.types.is_numeric_dtype(df_clean[col]):
-                    df_clean[col] = df_clean[col].fillna(df_clean[col].median())
-                else:
-                    df_clean[col] = df_clean[col].fillna(df_clean[col].mode()[0] if not df_clean[col].mode().empty else 'Missing')
-                    
+        # Duplicate removal is deterministic row filtering. Imputation is
+        # deliberately deferred until after the train/test split so statistics
+        # from held-out rows cannot influence training preprocessing.
+        df_clean = df.drop_duplicates().copy()
+
         return {
             "df_clean": df_clean,
             "issues_detected": issues,
-            "cleaning_suggestions": fixes
+            "cleaning_suggestions": fixes,
+            "missing_values": int(sum(issues["missing_values"].values())),
+            "imputation_deferred_until_after_split": True,
         }

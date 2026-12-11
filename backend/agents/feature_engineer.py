@@ -61,10 +61,12 @@ class FeatureEngineeringAgent:
             train_clean[col] = train_clean[col].astype(str).fillna('Missing')
             test_clean[col] = test_clean[col].astype(str).fillna('Missing')
             
-            # Fit on train, handle unseen labels in test gracefully
-            le.fit(train_clean[col].tolist() + test_clean[col].tolist())
-            train_clean[col] = le.transform(train_clean[col])
-            test_clean[col] = le.transform(test_clean[col])
+            # Fit on train only. Test-only categories are mapped to a dedicated
+            # unknown sentinel instead of being included in the fitted encoder.
+            le.fit(train_clean[col])
+            mapping = {label: index for index, label in enumerate(le.classes_)}
+            train_clean[col] = train_clean[col].map(mapping).astype(int)
+            test_clean[col] = test_clean[col].map(mapping).fillna(-1).astype(int)
             features_added.append(f"{col}_encoded")
             
         num_cols = train_clean.select_dtypes(include=[np.number]).columns.tolist()

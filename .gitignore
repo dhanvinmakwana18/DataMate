@@ -59,13 +59,14 @@ data/qdrant/
 # Model weights & cached artifacts
 *.gguf
 *.parquet
+.hf_cache/
 
 # Node (in case frontend deps are ever installed)
 node_modules/
 
 # User-data / generated artifacts (excluded per repo hygiene review)
 artifacts/uploads/
-datamate/reports/images/
+datamate/reports/
 outputs/
 bm25_index.pkl
 docs/encyclopedia/_verify_tmp/

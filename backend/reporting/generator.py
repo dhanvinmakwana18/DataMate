@@ -23,7 +23,7 @@ class ExecutiveReportGenerator:
         # Overfitting check for supervised learning
         if context.task_type.lower() in ['classification', 'regression'] and context.num_rows < 100:
             # For classification, near 1.0 is overfitting. For regression, depends on metric, but we flag the sample size regardless.
-            if context.best_test_score > 0.95 and context.best_metric_name in ['Accuracy', 'R2', 'F1', 'ROC-AUC']:
+            if context.best_test_score is not None and context.best_test_score > 0.95 and context.best_metric_name in ['Accuracy', 'R2', 'F1', 'ROC-AUC']:
                 msg = f"EXTREME OVERFITTING RISK: A near-perfect score ({context.best_test_score}) on a microscopic dataset (<100 rows) is a statistical artifact."
                 if msg not in context.risks_limitations:
                     context.risks_limitations.append(msg)
@@ -35,14 +35,15 @@ class ExecutiveReportGenerator:
             context.financial_impact = "Quantitative ROI calculation cannot be established. Dataset is too small for reliable financial projections."
             
         # Best Model sync
-        if context.models_tested:
-            tested_names = [m.name for m in context.models_tested]
+        scored_models = [m for m in context.models_tested if m.test_score is not None]
+        if scored_models:
+            tested_names = [m.name for m in scored_models]
             if context.best_model not in tested_names:
-                # Find best based on task
+                # Find best based on task without comparing unavailable metrics.
                 if context.task_type.lower() == 'regression' and context.best_metric_name in ['RMSE', 'MAE']:
-                    best_model = min(context.models_tested, key=lambda m: m.test_score)
+                    best_model = min(scored_models, key=lambda m: m.test_score)
                 else:
-                    best_model = max(context.models_tested, key=lambda m: m.test_score)
+                    best_model = max(scored_models, key=lambda m: m.test_score)
                 context.best_model = best_model.name
                 context.best_test_score = best_model.test_score
                 
@@ -76,7 +77,8 @@ class ExecutiveReportGenerator:
         elements.append(Paragraph("1. Executive Summary", self.heading_style))
         sum_text = f"This report presents an automated {context.task_type.lower()} analysis. "
         if is_predictive and str(context.best_model).lower() not in ["none", "n/a", ""]:
-            sum_text += f"The Best Model is {context.best_model} with a {context.best_metric_name} of {context.best_test_score}. "
+            best_score_text = "N/A" if context.best_test_score is None else f"{context.best_test_score:.4f}"
+            sum_text += f"The Best Model is {context.best_model} with a {context.best_metric_name} of {best_score_text}. "
         sum_text += f"Final Recommendation: {context.final_recommendation}"
         elements.append(Paragraph(sum_text, self.normal_style))
         
@@ -121,14 +123,16 @@ class ExecutiveReportGenerator:
             elements.append(Paragraph("8. Model Comparison", self.heading_style))
             if context.models_tested:
                 for m in context.models_tested:
-                    elements.append(Paragraph(f"• <b>{m.name}</b>: CV {m.primary_metric_name} = {m.cv_score}, Test {m.primary_metric_name} = {m.test_score}", self.normal_style))
+                    test_score_text = "N/A" if m.test_score is None else f"{m.test_score:.4f}"
+                    elements.append(Paragraph(f"• <b>{m.name}</b>: CV {m.primary_metric_name} = {m.cv_score}, Test {m.primary_metric_name} = {test_score_text}", self.normal_style))
             else:
                 elements.append(Paragraph("No predictive models were evaluated.", self.normal_style))
                 
             # 9. Best Model
             if context.best_model and str(context.best_model).lower() not in ["none", "n/a", "unknown", ""]:
                 elements.append(Paragraph("9. Best Model", self.heading_style))
-                elements.append(Paragraph(f"The {context.best_model} model outperformed competitors, achieving a test {context.best_metric_name} of {context.best_test_score}.", self.normal_style))
+                best_score_text = "N/A" if context.best_test_score is None else f"{context.best_test_score:.4f}"
+                elements.append(Paragraph(f"The {context.best_model} model outperformed competitors, achieving a test {context.best_metric_name} of {best_score_text}.", self.normal_style))
                 
             # 10. Important Factors
             elements.append(Paragraph("10. Explainability / Important Factors", self.heading_style))
