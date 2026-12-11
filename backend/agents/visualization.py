@@ -83,5 +83,62 @@ class VisualizationSpecialist:
 
         return paths
 
+    def create_calibration_chart(self, calibration_report: dict, name: str = "calibration") -> str:
+        """Render measured reliability bins and the perfect-calibration diagonal."""
+        bins = calibration_report.get("reliability_bins", [])
+        if not bins:
+            raise ValueError("At least one non-empty reliability bin is required.")
+        confidence = [item["confidence"] for item in bins]
+        accuracy = [item["accuracy"] for item in bins]
+        plt.figure(figsize=(7, 6))
+        plt.plot([0, 1], [0, 1], linestyle="--", color="grey", label="Perfect calibration")
+        plt.plot(confidence, accuracy, marker="o", color="#1E3A8A", label="Observed")
+        plt.xlabel("Mean predicted confidence")
+        plt.ylabel("Observed accuracy")
+        plt.xlim(0, 1)
+        plt.ylim(0, 1)
+        plt.title("Probability Calibration / Reliability Diagram")
+        plt.legend()
+        plt.tight_layout()
+        path = self.output_dir / f"{name}_{time.time_ns()}.png"
+        plt.savefig(path, dpi=150)
+        plt.close()
+        return str(path)
+
+    def create_forecast_chart(
+        self,
+        historical_dates,
+        historical_values,
+        forecast_dates,
+        forecast_values,
+        lower_bounds=None,
+        upper_bounds=None,
+    ) -> str:
+        """Plot actual history and forecasts with optional prediction bounds."""
+        history_dates = pd.to_datetime(historical_dates)
+        future_dates = pd.to_datetime(forecast_dates)
+        history_values = np.asarray(historical_values, dtype=float)
+        future_values = np.asarray(forecast_values, dtype=float)
+        if len(history_dates) != len(history_values) or len(future_dates) != len(future_values):
+            raise ValueError("Forecast dates and values must be aligned.")
+        plt.figure(figsize=(10, 5))
+        plt.plot(history_dates, history_values, label="Observed", color="#1E3A8A")
+        plt.plot(future_dates, future_values, label="Forecast", color="#B45309", marker="o")
+        if lower_bounds is not None or upper_bounds is not None:
+            if lower_bounds is None or upper_bounds is None:
+                raise ValueError("Both lower and upper forecast bounds are required.")
+            lower = np.asarray(lower_bounds, dtype=float)
+            upper = np.asarray(upper_bounds, dtype=float)
+            if lower.shape != future_values.shape or upper.shape != future_values.shape:
+                raise ValueError("Forecast bounds must match the forecast horizon.")
+            plt.fill_between(future_dates, lower, upper, alpha=0.2, color="#B45309", label="Prediction interval")
+        plt.title("Observed History and Forecast")
+        plt.legend()
+        plt.tight_layout()
+        path = self.output_dir / f"forecast_{time.time_ns()}.png"
+        plt.savefig(path, dpi=150)
+        plt.close()
+        return str(path)
+
     def generate_dashboard(self, df: pd.DataFrame, target_col: str):
         return self.create_charts(df, target_col)

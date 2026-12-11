@@ -429,9 +429,38 @@ class ModelEvaluationAgent:
             'all_models': all_models,
             'failed_models': failed_models,
             'label_mapping': label_mapping,
+            'label_encoder': label_encoder,
             'task_type': 'Classification' if is_classification else 'Regression',
             'metric_name': scoring_metric,
             'imbalance_info': imbalance_info,
         }
 
         return result
+
+    def execute_with_uncertainty(
+        self,
+        X_train,
+        X_test,
+        y_train,
+        y_test,
+        is_classification: bool,
+        calibration_method: str = "auto",
+        interval_method: str = "split_conformal",
+        alpha: float = 0.1,
+        calibration_size: float = 0.2,
+        time_ordered: bool = False,
+        fast_mode: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Opt-in uncertainty evaluation without changing baseline ``execute``."""
+        from backend.core.uncertainty import evaluate_with_uncertainty
+        return evaluate_with_uncertainty(
+            self,
+            X_train, X_test, y_train, y_test,
+            is_classification=is_classification,
+            calibration_method=calibration_method,
+            interval_method=interval_method,
+            alpha=alpha,
+            calibration_size=calibration_size,
+            time_ordered=time_ordered,
+            fast_mode=fast_mode,
+        )
