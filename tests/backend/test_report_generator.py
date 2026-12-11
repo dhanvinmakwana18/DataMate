@@ -93,3 +93,26 @@ def test_dynamic_report_small_dataset_overfitting(tmp_path):
     assert context.deployment_readiness == "Not Ready (Insufficient Data)"
     assert "quantitative roi calculation cannot be established" in context.financial_impact.lower()
     assert "suspend deployment" in context.final_recommendation.lower()
+
+
+def test_report_never_reselects_cv_best_model_using_test_scores():
+    generator = ExecutiveReportGenerator()
+    context = ReportContext(
+        task_type="Classification",
+        num_rows=1000,
+        models_tested=[
+            ModelMetric(name="SVC", cv_score=0.91, test_score=None, primary_metric_name="average_precision"),
+            ModelMetric(name="LogisticRegression", cv_score=0.80, test_score=0.99, primary_metric_name="average_precision"),
+        ],
+        best_model="SVC",
+        best_test_score=None,
+        best_metric_name="average_precision",
+    )
+
+    checked = generator._run_consistency_checks(context)
+    assert checked.best_model == "SVC"
+    assert checked.best_test_score is None
+
+    fallback = generator._run_consistency_checks(context.model_copy(update={"best_model": "None"}, deep=True))
+    assert fallback.best_model == "SVC"
+    assert fallback.best_test_score is None

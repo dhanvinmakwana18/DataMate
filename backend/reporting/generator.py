@@ -34,18 +34,21 @@ class ExecutiveReportGenerator:
         if "roi" in context.financial_impact.lower() and context.num_rows < 100:
             context.financial_impact = "Quantitative ROI calculation cannot be established. Dataset is too small for reliable financial projections."
             
-        # Best Model sync
-        scored_models = [m for m in context.models_tested if m.test_score is not None]
-        if scored_models:
-            tested_names = [m.name for m in scored_models]
-            if context.best_model not in tested_names:
-                # Find best based on task without comparing unavailable metrics.
+        # Preserve the evaluator's CV-selected model even when its held-out
+        # metric is unavailable. Reporting must never reselect on test scores.
+        if context.models_tested:
+            tested_names = [m.name for m in context.models_tested]
+            invalid_best = str(context.best_model).lower() in ["none", "n/a", "unknown", ""]
+            if invalid_best or context.best_model not in tested_names:
+                # Fallback selection also uses training-fold CV only.
                 if context.task_type.lower() == 'regression' and context.best_metric_name in ['RMSE', 'MAE']:
-                    best_model = min(scored_models, key=lambda m: m.test_score)
+                    selected_model = min(context.models_tested, key=lambda m: m.cv_score)
                 else:
-                    best_model = max(scored_models, key=lambda m: m.test_score)
-                context.best_model = best_model.name
-                context.best_test_score = best_model.test_score
+                    selected_model = max(context.models_tested, key=lambda m: m.cv_score)
+                context.best_model = selected_model.name
+            else:
+                selected_model = next(m for m in context.models_tested if m.name == context.best_model)
+            context.best_test_score = selected_model.test_score
                 
         # Deployment readiness consistency
         if "not ready" in context.deployment_readiness.lower() and "proceed" in context.final_recommendation.lower():
