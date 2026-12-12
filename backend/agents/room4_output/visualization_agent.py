@@ -15,8 +15,7 @@ import numpy as np
 import pandas as pd
 
 from backend.agents.base_agent import DataMateAgent, ExecutionLog
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+from backend.core.paths import get_reports_dir
 
 
 def _get_plotting_libs() -> Tuple[Any, Any]:
@@ -47,7 +46,7 @@ class VisualizationAgent(DataMateAgent):
     ):
         super().__init__(name=name, role=role, room=room)
         self._specialist_instance: Any = None
-        default_dir = PROJECT_ROOT / "outputs" / "charts"
+        default_dir = get_reports_dir() / "charts"
         self.output_dir = Path(output_dir) if output_dir is not None else default_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.max_plot_rows = max(100, int(max_plot_rows))

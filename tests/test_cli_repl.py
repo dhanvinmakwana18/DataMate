@@ -489,27 +489,19 @@ def test_theme_style_dicts_have_no_light_grays():
                 assert f not in low, (theme_name, key, value)
 
 
-def test_show_welcome_renders_session_panel(monkeypatch):
-    """Banner shows the real agent state (model, branch, mode, tokens, tools)."""
+def test_show_welcome_renders_banner_without_extra_chrome(monkeypatch):
+    """Banner shows logo + version line + welcome only (no hint line, no session panel)."""
     import io
     from rich.console import Console
 
     import backend.cli.repl as repl
 
-    class StubAgent:
-        total_tokens_approx = 1337
-        tool_calls_count = 7
-
-        def get_git_branch(self):
-            return "part2-experiments"
-
     buf = io.StringIO()
     monkeypatch.setattr(repl, "console", Console(file=buf, force_terminal=False, width=100))
-    repl.show_welcome(True, "some/model-x", agent=StubAgent())
+    repl.show_welcome()
     out = buf.getvalue()
-    assert "model-x" in out
-    assert "branch" in out and "part2-experiments" in out
-    assert "mode AUTO" in out
-    assert "1337" in out
-    assert "tools" in out
     assert "DataMate CLI v" in out
+    assert "Welcome to DataMate" in out
+    assert "/help for commands" not in out
+    assert "╭" not in out and "╰" not in out  # no panel around the banner
+    assert "reports" not in out

@@ -18,8 +18,7 @@ from backend.agents.room4_output.report_generator_agent import ReportGeneratorAg
 from backend.agents.room4_output.executive_summary_agent import ExecutiveSummaryAgent
 from backend.agents.room4_output.data_story_agent import DataStoryAgent
 from backend.agents.room4_output.export_agent import ExportAgent
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+from backend.core.paths import get_outputs_dir
 
 
 class DataOutputRoom:
@@ -31,7 +30,7 @@ class DataOutputRoom:
     """
 
     def __init__(self, output_dir: Optional[Union[str, Path]] = None):
-        base_dir = Path(output_dir) if output_dir is not None else (PROJECT_ROOT / "outputs")
+        base_dir = Path(output_dir) if output_dir is not None else get_outputs_dir()
         base_dir.mkdir(parents=True, exist_ok=True)
         self.output_dir = base_dir
 

@@ -13,8 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 from backend.agents.base_agent import DataMateAgent, ExecutionLog
 from backend.reporting.generator import ExecutiveReportGenerator
 from backend.reporting.models import ChartData, ModelMetric, ReportContext
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+from backend.core.paths import get_reports_dir
 
 
 class ReportGeneratorAgent(DataMateAgent):
@@ -31,7 +30,7 @@ class ReportGeneratorAgent(DataMateAgent):
         output_dir: Optional[Union[str, Path]] = None,
     ):
         super().__init__(name=name, role=role, room=room)
-        default_dir = PROJECT_ROOT / "outputs" / "reports"
+        default_dir = get_reports_dir()
         self.output_dir = Path(output_dir) if output_dir is not None else default_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._generator = ExecutiveReportGenerator(output_dir=self.output_dir)

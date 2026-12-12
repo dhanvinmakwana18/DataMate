@@ -52,7 +52,8 @@ def _json_safe(value):
 
 class DataMateAgent:
     def __init__(self):
-        self.artifacts_dir = Path("datamate/reports")
+        from backend.core.paths import get_reports_dir
+        self.artifacts_dir = get_reports_dir()
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self._cache = StepCache()
         self._preview_info = None
