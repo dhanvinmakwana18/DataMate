@@ -40,9 +40,18 @@ def print_results(result: dict, goal: str):
         raw_name = best_model_val.get('name')
         if raw_name and str(raw_name).strip().lower() not in ['n/a', 'none', 'unknown', '']:
             model_name = str(raw_name).strip()
-            raw_acc = best_model_val.get('accuracy', best_model_val.get('acc', result.get('model_accuracy')))
-            if raw_acc is not None and isinstance(raw_acc, (int, float)):
-                model_acc = raw_acc * 100 if raw_acc <= 1.0 else raw_acc
+            primary_metric = best_model_val.get('primary_metric')
+            if primary_metric == 'R²' or (best_model_val.get('accuracy') is None and best_model_val.get('r2') is not None):
+                r2_val = best_model_val.get('r2', best_model_val.get('primary_score'))
+                if r2_val is not None and isinstance(r2_val, (int, float)):
+                    console.print(f"🏆 [bold]Best Model:[/bold] {model_name} (R²: {r2_val:.3f})")
+                else:
+                    console.print(f"🏆 [bold]Best Model:[/bold] {model_name}")
+                model_name = None  # already printed
+            else:
+                raw_acc = best_model_val.get('accuracy', best_model_val.get('acc', result.get('model_accuracy')))
+                if raw_acc is not None and isinstance(raw_acc, (int, float)):
+                    model_acc = raw_acc * 100 if raw_acc <= 1.0 else raw_acc
     elif isinstance(best_model_val, str):
         clean_name = best_model_val.strip()
         if clean_name.lower() not in ['n/a', 'none', 'unknown', 'descriptive analysis only', ''] and not result.get('is_descriptive'):
@@ -56,6 +65,13 @@ def print_results(result: dict, goal: str):
             console.print(f"🏆 [bold]Best Model:[/bold] {model_name} (Acc/AUC: {model_acc:.1f}%)")
         else:
             console.print(f"🏆 [bold]Best Model:[/bold] {model_name}")
+
+    target_sel = result.get('target_selection') or {}
+    if result.get('requires_target_confirmation'):
+        cands = ", ".join(result.get('candidate_targets') or target_sel.get('candidates') or [])
+        console.print(f"⚠️  [bold yellow]Target Confirmation Needed:[/bold yellow] {target_sel.get('rationale', 'Ambiguous target column.')}")
+        if cands:
+            console.print(f"   [dim]Candidate targets: {cands} (re-run with --target <column>)[/dim]")
 
     # Findings
     bi = result.get('bi_report', result)
@@ -114,6 +130,7 @@ def analyze(
     compare: Optional[str] = typer.Option(None, "--compare", help="Comma-separated sources e.g. kaggle:titanic,local:data.csv"),
     full_stack: bool = typer.Option(False, "--full-stack", help="Run Phase 3 Orchestrator pipeline (FE -> Eval -> BI)"),
     no_preview: bool = typer.Option(False, "--no-preview", help="Disable PREVIEW sampling of large datasets (analyze every row)"),
+    target: Optional[str] = typer.Option(None, "--target", "-t", help="Explicit target column name for predictive modeling"),
     checkpoint: Optional[str] = typer.Option(None, "--checkpoint", help="Path to checkpoint DB to resume from"),
     save_checkpoint: bool = typer.Option(False, "--save-checkpoint", help="Save execution state to DB for resuming later"),
     format_output: Optional[str] = typer.Option(None, "--format", "-f", help="Output format: 'pdf', 'csv', 'terminal' (default)"),
@@ -245,7 +262,7 @@ def analyze(
             with console.status(f"[bold green]Agent {agent} is crunching numbers across {len(final_files)} dataset(s)...") as status:
                 ds_agent = DataMateAgent()
                 analysis_mode = "compare" if compare else "aggregate"
-                result = ds_agent.analyze(final_files, goal, mode=analysis_mode, preview=not no_preview)
+                result = ds_agent.analyze(final_files, goal, mode=analysis_mode, preview=not no_preview, target=target)
         
         if save_checkpoint:
             store.save_checkpoint(workflow_id, "complete", result)

@@ -298,3 +298,542 @@ class TargetInferenceEngine:
             score += 5.0
             
         return score, result
+
+
+CANONICAL_TARGET_NAMES = {
+    "target",
+    "label",
+    "y",
+    "class",
+    "outcome",
+    "ground_truth",
+}
+
+DOMAIN_TARGET_NAMES = {
+    "churn",
+    "exited",
+    "attrition",
+    "fraud",
+    "is_fraud",
+    "default",
+    "survived",
+    "diagnosis",
+    "clicked",
+    "purchased",
+    "converted",
+    "spam",
+    "sentiment",
+    "readmitted",
+    "diabetes",
+    "malignant",
+}
+
+EXTRA_IDENTIFIER_NAMES = {
+    "iso_code",
+    "country_code",
+    "postal_code",
+    "zip_code",
+    "zipcode",
+    "sku",
+    "ssn",
+    "passport",
+    "serial",
+    "serial_number",
+    "tracking_id",
+}
+
+DERIVED_NAME_TOKENS = (
+    "_pct",
+    "_share",
+    "_per_capita",
+    "_ratio",
+    "_change",
+    "_diff",
+    "_delta",
+    "_rate",
+    "pct_",
+    "share_",
+    "ratio_",
+    "_per_",
+)
+
+
+def _matches_any_pattern(name: str, patterns: List[str]) -> bool:
+    name_lower = str(name).strip().lower()
+    return any(re.match(pattern, name_lower) for pattern in patterns)
+
+
+def _is_identifier_series(df: pd.DataFrame, col: str) -> bool:
+    col_lower = str(col).strip().lower()
+    if _matches_any_pattern(
+        col_lower,
+        TargetInferenceEngine.ID_PATTERNS + TargetInferenceEngine.USERNAME_PATTERNS,
+    ) or col_lower in EXTRA_IDENTIFIER_NAMES:
+        return True
+
+    series = df[col].dropna()
+    n = len(series)
+    if n < 20:
+        return False
+
+    # Continuous floats are measurements, not identifiers.
+    if pd.api.types.is_float_dtype(series):
+        if not (series % 1 == 0).all():
+            return False
+
+    nunique = int(series.nunique())
+    uniqueness = nunique / n
+    if uniqueness < 0.95:
+        return False
+
+    if pd.api.types.is_integer_dtype(series) or (
+        pd.api.types.is_numeric_dtype(series) and (series % 1 == 0).all()
+    ):
+        diffs = series.sort_values().diff().dropna()
+        if not diffs.empty and (diffs == 1).mean() >= 0.8:
+            return True
+        if col_lower.endswith("id") or "code" in col_lower or "num" in col_lower:
+            return True
+
+    if pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series):
+        text = series.astype(str).str.strip()
+        avg_len = float(text.str.len().mean())
+        has_spaces = bool((text.str.contains(r"\s", regex=True)).mean() > 0.2)
+        if not has_spaces and avg_len <= 36 and uniqueness >= 0.98:
+            return True
+
+    return False
+
+
+def profile_columns(df: pd.DataFrame) -> Dict[str, Any]:
+    """Classify dataset columns into identifiers, timestamps, groups, derived, and usable targets."""
+    from backend.agents.leakage_guard import (
+        GROUP_COLUMN_NAMES,
+        TIME_COLUMN_NAMES,
+        _parse_time_series,
+    )
+
+    identifiers: List[str] = []
+    timestamps: List[str] = []
+    groups: List[str] = []
+    derived_columns: List[str] = []
+    constants: List[str] = []
+    all_null: List[str] = []
+    free_text: List[str] = []
+    usable_targets: List[str] = []
+
+    for col in df.columns:
+        series = df[col]
+        col_lower = str(col).strip().lower()
+        non_null = series.dropna()
+
+        if non_null.empty:
+            all_null.append(col)
+            continue
+
+        if non_null.nunique() <= 1:
+            constants.append(col)
+            continue
+
+        is_time = pd.api.types.is_datetime64_any_dtype(series)
+        if not is_time and col_lower in TIME_COLUMN_NAMES:
+            parsed = _parse_time_series(series, col_lower)
+            if parsed.notna().any() and parsed.dropna().nunique() > 1:
+                is_time = True
+        if is_time:
+            timestamps.append(col)
+            continue
+
+        if _is_identifier_series(df, col):
+            identifiers.append(col)
+            # An identifier like patient_id or iso_code can still serve as a group key if repeated
+            if 3 <= non_null.nunique() < len(non_null) and (len(non_null) / non_null.nunique()) >= 1.5:
+                groups.append(col)
+            continue
+
+        is_group = False
+        if col_lower in GROUP_COLUMN_NAMES or col_lower.endswith("_id"):
+            if not (pd.api.types.is_float_dtype(series) and not (non_null % 1 == 0).all()):
+                n_groups = int(non_null.nunique())
+                if 3 <= n_groups < len(non_null) and (len(non_null) / n_groups) >= 1.5:
+                    is_group = True
+                    groups.append(col)
+
+        is_text = _matches_any_pattern(col_lower, TargetInferenceEngine.FREETEXT_PATTERNS)
+        if not is_text and (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
+            text = non_null.astype(str).str.strip()
+            avg_words = float(text.str.split().str.len().mean())
+            if avg_words >= 5.0 and (non_null.nunique() / len(non_null)) >= 0.5:
+                is_text = True
+        if is_text:
+            free_text.append(col)
+            continue
+
+        if any(token in col_lower for token in DERIVED_NAME_TOKENS):
+            derived_columns.append(col)
+
+        if not is_group:
+            usable_targets.append(col)
+
+    return {
+        "identifiers": identifiers,
+        "timestamps": timestamps,
+        "groups": groups,
+        "derived_columns": derived_columns,
+        "constants": constants,
+        "all_null": all_null,
+        "free_text": free_text,
+        "usable_targets": usable_targets,
+    }
+
+
+def infer_task_type(series: pd.Series) -> str:
+    """Detect whether a target series represents classification or regression."""
+    y = series.dropna()
+    if y.empty:
+        return "classification"
+    if pd.api.types.is_bool_dtype(y) or not pd.api.types.is_numeric_dtype(y):
+        return "classification"
+
+    numeric_target = pd.to_numeric(y, errors="coerce").dropna()
+    if numeric_target.empty:
+        return "classification"
+
+    nunique = int(numeric_target.nunique())
+    if nunique <= 2:
+        return "classification"
+
+    is_int_like = bool(np.allclose(numeric_target, np.round(numeric_target), equal_nan=True))
+    if (
+        is_int_like
+        and nunique <= 20
+        and nunique <= max(2, int(0.35 * len(numeric_target)))
+        and float(numeric_target.min()) >= 0.0
+    ):
+        return "classification"
+    return "regression"
+
+
+def _match_columns_in_goal(columns: List[str], goal: str) -> List[str]:
+    """Match column names explicitly referenced in a user goal string."""
+    if not goal or not str(goal).strip():
+        return []
+    goal_norm = str(goal).strip()
+    matches: List[str] = []
+    for col in sorted(columns, key=lambda c: len(str(c)), reverse=True):
+        col_str = str(col)
+        # Skip matches that are already subsumed by a longer matched column name
+        if any(col_str.lower() in existing.lower() for existing in matches):
+            continue
+        pattern = rf"(?<![A-Za-z0-9_]){re.escape(col_str)}(?![A-Za-z0-9_])"
+        if re.search(pattern, goal_norm, flags=re.IGNORECASE):
+            matches.append(col_str)
+            continue
+        spaced = col_str.replace("_", " ")
+        if spaced != col_str:
+            spaced_pattern = rf"(?<![A-Za-z0-9_]){re.escape(spaced)}(?![A-Za-z0-9_])"
+            if re.search(spaced_pattern, goal_norm, flags=re.IGNORECASE):
+                matches.append(col_str)
+    return matches
+
+
+def resolve_target_selection(
+    df: pd.DataFrame,
+    target_col: Optional[str] = None,
+    goal: Optional[str] = None,
+    confirm_target: bool = False,
+) -> Dict[str, Any]:
+    """Select a prediction target transparently without blindly picking columns[-1]."""
+    del confirm_target  # Reserved for future interactive confirmation hooks
+    roles = profile_columns(df)
+    usable = roles["usable_targets"]
+
+    def _usable_feature_count(candidate: str) -> int:
+        blocked = set(roles["identifiers"]) | set(roles["timestamps"]) | set(roles["constants"]) | set(roles["all_null"])
+        return sum(1 for c in df.columns if c != candidate and c not in blocked)
+
+    # 1. Explicit target column requested by caller
+    if target_col is not None and str(target_col).strip() != "":
+        resolved = None
+        if target_col in df.columns:
+            resolved = target_col
+        else:
+            ci_matches = [c for c in df.columns if str(c).lower() == str(target_col).strip().lower()]
+            if len(ci_matches) == 1:
+                resolved = ci_matches[0]
+        if resolved is None:
+            return {
+                "status": "invalid",
+                "target_col": None,
+                "task_type": None,
+                "rationale": f"Explicit target '{target_col}' was not found in dataset columns.",
+                "requires_confirmation": False,
+                "candidates": usable[:10],
+                "column_roles": roles,
+            }
+        if resolved in roles["all_null"] or resolved in roles["constants"]:
+            return {
+                "status": "invalid",
+                "target_col": None,
+                "task_type": None,
+                "rationale": f"Explicit target '{resolved}' is constant or all-null and cannot be modeled.",
+                "requires_confirmation": False,
+                "candidates": usable[:10],
+                "column_roles": roles,
+            }
+        if resolved in roles["identifiers"] or resolved in roles["timestamps"]:
+            return {
+                "status": "invalid",
+                "target_col": None,
+                "task_type": None,
+                "rationale": f"Explicit target '{resolved}' appears to be an identifier or timestamp column.",
+                "requires_confirmation": False,
+                "candidates": usable[:10],
+                "column_roles": roles,
+            }
+        if _usable_feature_count(resolved) == 0:
+            return {
+                "status": "no_target",
+                "target_col": None,
+                "task_type": None,
+                "rationale": f"Target '{resolved}' has no remaining non-identifier, non-timestamp features.",
+                "requires_confirmation": False,
+                "candidates": [],
+                "column_roles": roles,
+            }
+        task_type = infer_task_type(df[resolved])
+        return {
+            "status": "selected",
+            "target_col": resolved,
+            "task_type": task_type,
+            "rationale": f"Explicitly specified target column '{resolved}' ({task_type}).",
+            "requires_confirmation": False,
+            "candidates": [resolved],
+            "column_roles": roles,
+        }
+
+    # 2. Check goal text for explicit column references
+    if goal:
+        goal_matches = [c for c in _match_columns_in_goal(usable, goal) if _usable_feature_count(c) > 0]
+        if len(goal_matches) == 1:
+            chosen = goal_matches[0]
+            task_type = infer_task_type(df[chosen])
+            return {
+                "status": "selected",
+                "target_col": chosen,
+                "task_type": task_type,
+                "rationale": f"Selected target '{chosen}' referenced in analysis goal ({task_type}).",
+                "requires_confirmation": False,
+                "candidates": [chosen],
+                "column_roles": roles,
+            }
+        if len(goal_matches) > 1:
+            return {
+                "status": "ambiguous",
+                "target_col": None,
+                "task_type": None,
+                "rationale": (
+                    f"Analysis goal references multiple candidate targets ({', '.join(goal_matches[:5])}). "
+                    "User confirmation is required before training predictive models."
+                ),
+                "requires_confirmation": True,
+                "candidates": goal_matches[:10],
+                "column_roles": roles,
+            }
+
+    # 3. Automatic inference without blindly picking the last column
+    viable = [c for c in usable if _usable_feature_count(c) > 0]
+    if not viable:
+        return {
+            "status": "no_target",
+            "target_col": None,
+            "task_type": None,
+            "rationale": "Dataset contains no meaningful prediction target with usable input features; performing EDA only.",
+            "requires_confirmation": False,
+            "candidates": [],
+            "column_roles": roles,
+        }
+
+    canonical_matches = [c for c in viable if str(c).strip().lower() in CANONICAL_TARGET_NAMES]
+    if len(canonical_matches) == 1:
+        chosen = canonical_matches[0]
+        task_type = infer_task_type(df[chosen])
+        return {
+            "status": "selected",
+            "target_col": chosen,
+            "task_type": task_type,
+            "rationale": f"Selected canonical target column '{chosen}' ({task_type}).",
+            "requires_confirmation": False,
+            "candidates": [chosen],
+            "column_roles": roles,
+        }
+
+    if len(viable) <= 30:
+        domain_matches = [c for c in viable if str(c).strip().lower() in DOMAIN_TARGET_NAMES]
+        if len(domain_matches) == 1:
+            chosen = domain_matches[0]
+            task_type = infer_task_type(df[chosen])
+            return {
+                "status": "selected",
+                "target_col": chosen,
+                "task_type": task_type,
+                "rationale": f"Selected unambiguous domain target column '{chosen}' ({task_type}).",
+                "requires_confirmation": False,
+                "candidates": [chosen],
+                "column_roles": roles,
+            }
+
+    # Otherwise target is genuinely ambiguous (e.g., wide multi-metric datasets like OWID)
+    non_derived = [c for c in viable if c not in roles["derived_columns"]]
+    ranked_candidates = (non_derived + [c for c in viable if c in roles["derived_columns"]])[:10]
+    return {
+        "status": "ambiguous",
+        "target_col": None,
+        "task_type": None,
+        "rationale": (
+            f"Target column is ambiguous across {len(viable)} candidate column(s) "
+            f"(top candidates: {', '.join(ranked_candidates[:5])}). "
+            "Specify --target to train predictive models; performing EDA only."
+        ),
+        "requires_confirmation": True,
+        "candidates": ranked_candidates,
+        "column_roles": roles,
+    }
+
+
+def _target_stem_tokens(target_col: str) -> set:
+    stop = {"pct", "twh", "kwh", "per", "capita", "total", "annual", "change", "share", "rate", "value"}
+    tokens = [tok for tok in re.split(r"[^a-z0-9]+", str(target_col).lower()) if tok and tok not in stop and len(tok) > 2]
+    return set(tokens)
+
+
+def detect_feature_leakage(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    target_col: str,
+    is_classification: bool,
+    column_roles: Optional[Dict[str, List[str]]] = None,
+    time_col: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inspect training split only for identifiers, timestamps, derived features, high correlations, and direct target leakage."""
+    roles = column_roles or {}
+    identifier_set = set(roles.get("identifiers", []))
+    timestamp_set = set(roles.get("timestamps", []))
+    if time_col:
+        timestamp_set.add(time_col)
+    derived_set = set(roles.get("derived_columns", []))
+
+    direct_leakage: List[Dict[str, Any]] = []
+    suspicious_correlations: List[Dict[str, Any]] = []
+    derived_features: List[str] = []
+    excluded_identifiers: List[str] = []
+    excluded_temporal: List[str] = []
+    alerts: List[str] = []
+
+    y_numeric = pd.to_numeric(y_train, errors="coerce") if not is_classification or pd.api.types.is_numeric_dtype(y_train) else None
+    target_tokens = _target_stem_tokens(target_col)
+    target_lower = str(target_col).strip().lower()
+
+    for col in X_train.columns:
+        if col in timestamp_set:
+            excluded_temporal.append(col)
+            continue
+        if col in identifier_set or _is_identifier_series(X_train, col):
+            excluded_identifiers.append(col)
+            continue
+
+        col_lower = str(col).strip().lower()
+        series = X_train[col]
+        is_name_derived = (
+            col in derived_set
+            or (
+                target_lower in col_lower
+                and col_lower != target_lower
+            )
+            or (
+                len(target_tokens) >= 2
+                and len(target_tokens.intersection(_target_stem_tokens(col))) >= 2
+            )
+        )
+        if is_name_derived:
+            derived_features.append(col)
+
+        is_leak_name = (
+            target_lower in col_lower
+            or "leak" in col_lower
+            or "ground_truth" in col_lower
+            or col_lower.startswith("actual_")
+        )
+
+        # Numeric correlation / direct copy checks
+        if pd.api.types.is_numeric_dtype(series) and y_numeric is not None:
+            pair = pd.DataFrame({"x": pd.to_numeric(series, errors="coerce"), "y": y_numeric}).replace([np.inf, -np.inf], np.nan).dropna()
+            if len(pair) >= 4 and pair["x"].nunique() > 1 and pair["y"].nunique() > 1:
+                corr = float(pair["x"].corr(pair["y"]))
+                abs_corr = abs(corr) if np.isfinite(corr) else 0.0
+                exact_match = float((np.isclose(pair["x"], pair["y"], rtol=1e-6, atol=1e-8)).mean())
+                if exact_match >= 0.999 or abs_corr >= 0.999 or (is_leak_name and abs_corr >= 0.98):
+                    reason = "exact_target_copy" if exact_match >= 0.999 else "near_deterministic_correlation"
+                    direct_leakage.append({
+                        "feature": col,
+                        "correlation": corr,
+                        "reason": reason,
+                    })
+                    continue
+                if abs_corr >= 0.90:
+                    suspicious_correlations.append({
+                        "feature": col,
+                        "correlation": corr,
+                        "abs_correlation": abs_corr,
+                        "risk": "high" if abs_corr >= 0.95 else "elevated",
+                    })
+                    continue
+
+        # Categorical / string direct target leakage check (bijection / deterministic mapping)
+        if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+            pair = pd.DataFrame({"x": series, "y": y_train}).dropna()
+            if len(pair) >= 4 and pair["x"].nunique() >= 2 and pair["y"].nunique() >= 2:
+                # Purity: for each feature category, fraction matching its modal target value
+                grouped = pair.groupby("x", observed=True)["y"].agg(lambda s: s.value_counts().iloc[0])
+                purity = float(grouped.sum() / len(pair))
+                n_cat = int(pair["x"].nunique())
+                if purity >= 0.999 and n_cat <= max(20, int(pair["y"].nunique()) * 3) and n_cat < len(pair) * 0.5:
+                    direct_leakage.append({
+                        "feature": col,
+                        "correlation": None,
+                        "reason": "deterministic_target_mapping",
+                    })
+                    continue
+
+    direct_names = [item["feature"] for item in direct_leakage]
+    excluded_features = list(dict.fromkeys(excluded_temporal + excluded_identifiers + direct_names))
+
+    if excluded_identifiers:
+        alerts.append(f"Excluded identifier feature(s) from modeling: {', '.join(excluded_identifiers)}.")
+    if direct_names:
+        alerts.append(
+            f"Direct target leakage detected and excluded: {', '.join(direct_names)}."
+        )
+    if suspicious_correlations:
+        top_corr_str = ", ".join(
+            f"{item['feature']} (r={item['correlation']:.3f})"
+            for item in sorted(suspicious_correlations, key=lambda d: d["abs_correlation"], reverse=True)[:5]
+        )
+        alerts.append(
+            f"Suspiciously high target-feature correlation detected (review for leakage/collinearity): {top_corr_str}."
+        )
+    if derived_features:
+        alerts.append(
+            f"Potential derived/collinear feature(s) detected: {', '.join(derived_features[:8])}."
+        )
+
+    return {
+        "direct_leakage_detected": bool(direct_names),
+        "direct_leakage_features": direct_leakage,
+        "suspicious_correlations": sorted(suspicious_correlations, key=lambda d: d["abs_correlation"], reverse=True),
+        "derived_features": derived_features,
+        "excluded_identifier_features": excluded_identifiers,
+        "excluded_temporal_features": excluded_temporal,
+        "excluded_features": excluded_features,
+        "alerts": alerts,
+    }
