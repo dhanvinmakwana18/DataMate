@@ -144,6 +144,123 @@ class FileBackupManager:
 
 backup_mgr = FileBackupManager()
 
+# ─────────────────────────────────────────────
+# SAFE SUBPROCESS INVOCATION FOR SLASH COMMANDS
+# (no shell — user text can never reach cmd.exe / sh)
+# ─────────────────────────────────────────────
+
+# /analyze flags that consume the following token as their value
+_ANALYZE_VALUE_FLAGS = {
+    "--target", "-t", "--goal", "--source", "--dataset", "--repo",
+    "--endpoint", "--query", "--format", "-f", "--compare", "--checkpoint",
+    "--agent", "-a",
+}
+
+
+def _split_repl_args(arg: str) -> List[str]:
+    """Split a slash-command argument string, honoring quotes on all platforms."""
+    import shlex
+    try:
+        tokens = shlex.split(arg, posix=(os.name != "nt"))
+    except ValueError:
+        tokens = arg.split()
+    if os.name == "nt":
+        # posix=False keeps surrounding quote characters — strip them.
+        cleaned = []
+        for tok in tokens:
+            if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"'):
+                tok = tok[1:-1]
+            cleaned.append(tok)
+        return cleaned
+    return tokens
+
+
+def _is_data_token(tok: str) -> bool:
+    """Heuristic: token looks like a dataset reference (path, URL, or data file)."""
+    if "://" in tok:
+        return True
+    if Path(tok).exists():
+        return True
+    return Path(tok).suffix.lower() in (
+        ".csv", ".tsv", ".parquet", ".json", ".jsonl", ".xlsx", ".xls", ".txt",
+    )
+
+
+def _parse_analyze_args(arg: str):
+    """Split `/analyze` arguments into (files, flags, goal).
+
+    - Tokens starting with '-' are passed through to the CLI (value-taking flags
+      consume the next token as their value).
+    - Tokens that look like datasets/URLs are collected as files.
+    - Everything else becomes the free-text goal (a leading literal
+      'goal' / 'goal:' word is treated as filler and dropped).
+    """
+    tokens = _split_repl_args(arg)
+    files: List[str] = []
+    flags: List[str] = []
+    goal_words: List[str] = []
+    i = 0
+    in_goal = False
+    while i < len(tokens):
+        tok = tokens[i]
+        if not in_goal:
+            if tok == "--goal":
+                in_goal = True
+                i += 1
+                continue
+            if tok.startswith("--goal="):
+                rest = tok[len("--goal="):]
+                if rest:
+                    goal_words.append(rest)
+                in_goal = True
+                i += 1
+                continue
+            if tok.startswith("-"):
+                flags.append(tok)
+                if tok in _ANALYZE_VALUE_FLAGS and i + 1 < len(tokens):
+                    flags.append(tokens[i + 1])
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if _is_data_token(tok):
+                files.append(tok)
+                i += 1
+                continue
+            in_goal = True
+            goal_words.append(tok)
+            i += 1
+        else:
+            goal_words.append(tok)
+            i += 1
+
+    goal = " ".join(goal_words).strip()
+    parts = goal.split(None, 1)
+    if parts and parts[0].lower() in ("goal", "goal:"):
+        goal = parts[1] if len(parts) > 1 else ""
+    if len(goal) >= 2 and goal[0] == goal[-1] and goal[0] in "\"'":
+        goal = goal[1:-1].strip()
+    return files, flags, goal
+
+
+def _run_datamate(args: List[str]) -> None:
+    """Run the `datamate` CLI with a real argv vector (never through a shell)."""
+    import shutil
+    import subprocess
+
+    args = [str(a) for a in args]
+    exe = shutil.which("datamate")
+    if exe:
+        subprocess.run([exe, *args])
+        return
+    # Fallback: run the package in-process via python -m from the repo root
+    repo_root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = repo_root + os.pathsep + env.get("PYTHONPATH", "")
+    subprocess.run([sys.executable, "-m", "backend.cli.main", *args], env=env)
+
+
+
 # =====================================================================
 # 3. AGENT TOOL IMPLEMENTATIONS (CLAUDE CODE & AGY COMPATIBLE)
 # =====================================================================
@@ -1125,7 +1242,7 @@ class DataMateCompleter(Completer):
         "/stats": "Alias for /cost",
         "/review": "Run automated code quality review (/review <path>)",
         "/architect": "Run Senior AI Architect codebase analysis",
-        "/analyze": "Run autonomous data science pipeline on dataset",
+        "/analyze": "Analyze a dataset. /analyze <file> <free-text goal> or /analyze <file> --goal \"...\"",
         "/memory": "Manage semantic and episodic memory",
         "/agents": "View active multi-agent swarm status",
         "/exit": "Exit interactive session",
@@ -1248,7 +1365,7 @@ def show_help():
     table.add_row("/cost, /stats", "View session token usage and latency metrics")
     table.add_row("/review <path>", "Run automated code quality and security review")
     table.add_row("/architect <Q>", "Senior AI Engineer codebase exploration tool")
-    table.add_row("/analyze <file>", "Run autonomous data science & ML pipeline on dataset")
+    table.add_row("/analyze <file>", "Run pipeline on dataset. Free text after the file is the goal, e.g. /analyze data.csv What drives churn?")
     table.add_row("/agents", "Display active multi-agent swarm status")
     table.add_row("/exit, /quit", "Exit the terminal session")
 
@@ -1462,27 +1579,35 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     continue
                 elif cmd == "/review":
                     target = arg or "."
-                    os.system(f"datamate review {target}")
+                    _run_datamate(["review", target])
                     continue
                 elif cmd == "/architect":
                     if not arg:
                         console.print("[yellow]Usage: /architect <your question about codebase>[/yellow]")
                     else:
-                        os.system(f'datamate architect "{arg}"')
+                        _run_datamate(["architect", arg])
                     continue
                 elif cmd == "/analyze":
                     if not arg:
-                        console.print("[yellow]Usage: /analyze <path/to/dataset.csv>[/yellow]")
-                    else:
-                        os.system(f"datamate analyze {arg}")
+                        console.print("[yellow]Usage: /analyze <file> [--target col] [more text = goal][/yellow]")
+                        console.print("[dim]   /analyze data.csv What drives customer churn?   (free text after the file is the goal)[/dim]")
+                        continue
+                    files, flags, goal = _parse_analyze_args(arg)
+                    has_source_flag = any(f.split("=")[0] in ("--source", "--compare", "--dataset", "--repo", "--endpoint", "--query") for f in flags)
+                    if not files and not has_source_flag:
+                        console.print("[yellow]Please provide a dataset file path (or --source/--compare/...). Example: /analyze data.csv What drives churn?[/yellow]")
+                        continue
+                    cmd_args = ["analyze", *files, *flags]
+                    if goal:
+                        cmd_args += ["--goal", goal]
+                    _run_datamate(cmd_args)
                     continue
                 elif cmd == "/memory":
-                    os.system("datamate memory show")
+                    _run_datamate(["memory", "show"])
                     continue
                 else:
-                    # Pass other commands through to datamate CLI
-                    cmd_name = cmd[1:]
-                    os.system(f"datamate {cmd_name} {arg}".strip())
+                    # Pass other commands through to datamate CLI (no shell)
+                    _run_datamate([cmd[1:], *_split_repl_args(arg)])
                     continue
 
             # Fallback for natural language agent prompt

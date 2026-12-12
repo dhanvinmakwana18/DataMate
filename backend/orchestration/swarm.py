@@ -48,15 +48,11 @@ class SwarmOrchestrator:
         start_time = time.time()
         import concurrent.futures
         
-        # Output format resolution
+        # Output format resolution: default to generating the PDF report — the
+        # Executive Report is the primary deliverable. Use format_output="terminal"
+        # (or --format terminal) to skip PDF generation.
         if not format_output:
-            format_output = "terminal"
-            if goal:
-                goal_lower = goal.lower()
-                if "pdf" in goal_lower:
-                    format_output = "pdf"
-                elif "csv" in goal_lower and "export" in goal_lower:
-                    format_output = "csv"
+            format_output = "pdf"
         
         # ---------------------------------------------------------
         # PHASE 1: Data Ingestion & Intent Routing

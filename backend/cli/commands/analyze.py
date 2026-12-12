@@ -133,7 +133,7 @@ def analyze(
     target: Optional[str] = typer.Option(None, "--target", "-t", help="Explicit target column name for predictive modeling"),
     checkpoint: Optional[str] = typer.Option(None, "--checkpoint", help="Path to checkpoint DB to resume from"),
     save_checkpoint: bool = typer.Option(False, "--save-checkpoint", help="Save execution state to DB for resuming later"),
-    format_output: Optional[str] = typer.Option(None, "--format", "-f", help="Output format: 'pdf', 'csv', 'terminal' (default)"),
+    format_output: Optional[str] = typer.Option(None, "--format", "-f", help="Output format: 'pdf' (default), 'terminal', or 'csv'"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed diagnostic logs")
 ):
     """
