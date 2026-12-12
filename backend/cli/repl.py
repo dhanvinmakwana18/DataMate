@@ -1212,7 +1212,7 @@ def _session_env_label() -> str:
         return "local session"
 
 
-def show_welcome(auto_approve: bool, active_model: str, agent=None):
+def show_welcome():
     """Displays the modern DataMate CLI header."""
     console.print(DATAMATE_LOGO)
     console.print(
@@ -1221,40 +1221,6 @@ def show_welcome(auto_approve: bool, active_model: str, agent=None):
     )
     console.print()
     console.print("Welcome to DataMate. [bold]Your intelligent data assistant.[/bold]")
-    console.print(
-        "Type [bold red]/help[/bold red] for commands, [bold red]/schema[/bold red] for structure, "
-        "[bold red]/query[/bold red] for SQL execution."
-    )
-    console.print()
-    _print_session_panel(auto_approve, active_model, agent)
-
-
-def _print_session_panel(auto_approve: bool, active_model: str, agent=None) -> None:
-    """Renders a live session panel fed by the real agent state."""
-    branch = None
-    tokens = None
-    tools = None
-    if agent is not None:
-        try:
-            branch = agent.get_git_branch() or None
-        except Exception:
-            branch = None
-        tokens = getattr(agent, "total_tokens_approx", None)
-        tools = getattr(agent, "tool_calls_count", None)
-
-    short_model = active_model.split("/")[-1] if active_model else "default"
-    line1 = "   ".join([f"[cyan]model[/cyan] {short_model}"] + ([f"[cyan]branch[/cyan] {branch}"] if branch else []))
-    line2 = "   ".join([f"[cyan]mode[/cyan] {'AUTO' if auto_approve else 'SAFE'}"]
-                        + ([f"[cyan]tokens[/cyan] ~{tokens}"] if tokens is not None else [])
-                        + ([f"[cyan]tools[/cyan] {tools}"] if tools is not None else []))
-
-    console.print(Panel(
-        f"{line1}\n{line2}",
-        title="[dim]Session[/dim]",
-        border_style="#33333D",
-        padding=(0, 1),
-        expand=False,
-    ))
     console.print()
 
 
@@ -1316,7 +1282,7 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     active_model = model or state.get("model") or "nvidia/nemotron-3.5-super-vl-120b-a12b"
     agent = DataMateAgentEngine(auto_approve=auto_approve, model_override=active_model)
 
-    show_welcome(agent.auto_approve, active_model, agent=agent)
+    show_welcome()
 
     # Style and history
     history_file = Path.home() / ".datamate" / "history"
@@ -1400,7 +1366,7 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                 elif cmd == "/clear":
                     console.clear()
                     agent.clear()
-                    show_welcome(agent.auto_approve, active_model, agent=agent)
+                    show_welcome()
                     continue
                 elif cmd == "/compact":
                     agent.compact_history()

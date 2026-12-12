@@ -23,6 +23,7 @@ from backend.agents.room4_output import AGENTS as ROOM4_AGENTS, DataOutputRoom
 from backend.agents.room5_memory import AGENTS as ROOM5_AGENTS, DataMemoryRoom
 from backend.agents.room6_evolution import AGENTS as ROOM6_AGENTS, DataEvolutionRoom
 from backend.agents.room7_communication import AGENTS as ROOM7_AGENTS, DataCommunicationRoom
+from backend.core.paths import get_reports_dir
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ class DataMateCastle:
     def __init__(
         self,
         domain: Optional[str] = None,
-        output_dir: str = "artifacts/reports",
+        output_dir: Optional[str] = None,
         storage_dir: Optional[str] = None,
         enable_communication: bool = False,
         default_timeout_seconds: Optional[float] = None,
@@ -132,7 +133,7 @@ class DataMateCastle:
             default_timeout_seconds: Optional per-room execution timeout in seconds.
         """
         self.domain = domain
-        self.output_dir = output_dir
+        self.output_dir = output_dir or str(get_reports_dir())
         self.storage_dir = storage_dir
         self.enable_communication = enable_communication
         self.default_timeout_seconds = default_timeout_seconds
@@ -841,10 +842,10 @@ class MultiCastleOrchestrator:
 
     def __init__(
         self,
-        output_dir: str = "artifacts/reports",
+        output_dir: Optional[str] = None,
         storage_dir: Optional[str] = None,
     ) -> None:
-        self.output_dir = output_dir
+        self.output_dir = output_dir or str(get_reports_dir())
         self.storage_dir = storage_dir
         self.castles: Dict[str, DataMateCastle] = {
             "general": DataMateCastle(

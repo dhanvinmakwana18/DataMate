@@ -260,7 +260,8 @@ def _scaled_image_flowable(image_path: Path, max_width: float, max_height: float
 
 class DataMateAgent:
     def __init__(self):
-        self.artifacts_dir = Path("datamate/reports")
+        from backend.core.paths import get_reports_dir
+        self.artifacts_dir = get_reports_dir()
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self._cache = StepCache()
         self._preview_info = None

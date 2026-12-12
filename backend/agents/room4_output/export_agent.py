@@ -16,8 +16,7 @@ import pandas as pd
 from backend.agents.base_agent import DataMateAgent, ExecutionLog
 from backend.reporting.generator import ExecutiveReportGenerator
 from backend.reporting.models import ReportContext
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+from backend.core.paths import get_outputs_dir
 
 
 class ExportAgent(DataMateAgent):
@@ -37,7 +36,7 @@ class ExportAgent(DataMateAgent):
         chunk_size: int = 50000,
     ):
         super().__init__(name=name, role=role, room=room)
-        default_dir = PROJECT_ROOT / "outputs" / "exports"
+        default_dir = get_outputs_dir() / "exports"
         self.output_dir = Path(output_dir) if output_dir is not None else default_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.chunk_size = max(100, int(chunk_size))

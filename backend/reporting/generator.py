@@ -5,10 +5,11 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Keep
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 from backend.reporting.models import ReportContext, ModelMetric, ChartData
+from backend.core.paths import get_reports_dir
 
 class ExecutiveReportGenerator:
     def __init__(self, output_dir: Optional[Union[Path, str]] = None, artifacts_dir: Optional[Union[Path, str]] = None):
-        target = output_dir if output_dir is not None else (artifacts_dir if artifacts_dir is not None else Path("datamate/reports"))
+        target = output_dir if output_dir is not None else (artifacts_dir if artifacts_dir is not None else get_reports_dir())
         self.output_dir = Path(target)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.styles = getSampleStyleSheet()

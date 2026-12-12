@@ -12,8 +12,8 @@ from sklearn.preprocessing import StandardScaler
 
 class VisualizationSpecialist:
     def __init__(self):
-        project_root = Path(__file__).resolve().parent.parent.parent
-        self.output_dir = project_root / "datamate" / "reports" / "images"
+        from backend.core.paths import get_reports_dir
+        self.output_dir = get_reports_dir() / "images"
         self.output_dir.mkdir(parents=True, exist_ok=True)
         # Apply a professional styling
         try:

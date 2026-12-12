@@ -9,8 +9,8 @@ import pandas as pd
 class SwarmOrchestrator:
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
-        project_root = Path(__file__).resolve().parent.parent.parent
-        self.artifacts_dir = project_root / "datamate" / "reports"
+        from backend.core.paths import get_reports_dir
+        self.artifacts_dir = get_reports_dir()
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         # Initialize 9 Agents lazily on orchestrator construction (keeps CLI import fast)
         from backend.agents.datamate import DataMateAgent # (1) Data Engineer
