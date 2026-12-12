@@ -1198,9 +1198,29 @@ class DataMateCompleter(Completer):
 # 8. WELCOME BANNER & HELP CARDS
 # =====================================================================
 
+def _session_env_label() -> str:
+    """Short honest environment label for the welcome banner (OS + Python)."""
+    try:
+        import platform
+        py = platform.python_version().rsplit(".", 1)[0]  # major.minor
+        return f"{platform.system()} {platform.release()} | Python {py}"
+    except Exception:
+        return "local session"
+
+
 def show_welcome(auto_approve: bool, active_model: str):
     """Displays the modern DataMate CLI header."""
     console.print(DATAMATE_LOGO)
+    console.print(
+        f"[dim]DataMate CLI v{DATAMATE_VERSION} — {_session_env_label()} | Session: active[/dim] "
+        f"[bold #FF5A5A]✦[/bold #FF5A5A]"
+    )
+    console.print()
+    console.print("Welcome to DataMate. [bold]Your intelligent data assistant.[/bold]")
+    console.print(
+        "Type [bold red]/help[/bold red] for commands, [bold red]/analyze <file.csv>[/bold red] "
+        "to run analysis, [bold red]/model[/bold red] to switch model."
+    )
     console.print()
 
 
@@ -1273,32 +1293,35 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
     )
 
     def get_bottom_toolbar():
-        branch = agent.get_git_branch()
-        model_short = agent.get_active_model().split("/")[-1]
-        tok = agent.total_tokens_approx
-        tools = agent.tool_calls_count
-        appr = "AUTO" if agent.auto_approve else "SAFE [y/n/a]"
+        import shutil
+
         base = f"bg:{palette['bg']} {palette['fg']}"
-        sep = f"bg:{palette['bg']} {palette['faint']}"
         accent = f"bg:{palette['bg']} bold {palette['accent']}"
-        return [
-            (base, f" [{model_short}] "),
-            (sep, "│ "),
-            (base, f"git:({branch}) "),
-            (sep, "│ "),
-            (base, f"tokens:~{tok} "),
-            (sep, "│ "),
-            (base, f"tools:{tools} "),
-            (sep, "│ "),
-            (accent, appr),
-            (base, " "),
+        left = [
+            (accent, " [Ctrl+C]"), (base, " Exit  "),
+            (accent, "[Tab]"), (base, " Autocomplete  "),
+            (accent, "[/]"), (base, " Commands  "),
+            (accent, "[?]"), (base, " Help"),
         ]
+        right = "[DataMate CLI] "
+        try:
+            width = shutil.get_terminal_size((80, 24)).columns
+        except Exception:
+            width = 80
+        used = sum(len(text) for _, text in left)
+        pad = max(1, width - used - len(right))
+        return left + [(base, " " * pad), (accent, right)]
 
     while True:
         try:
             user_input = session.prompt("datamate ❯ ", bottom_toolbar=get_bottom_toolbar).strip()
 
             if not user_input:
+                continue
+
+            # Bare "?" is the help shortcut advertised in the status bar
+            if user_input.strip() == "?":
+                show_help()
                 continue
 
             # Check exit
