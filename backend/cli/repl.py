@@ -597,6 +597,9 @@ TOOL_ALIASES = {
     "dataset_cache": "check_dataset_cache",
     "download_dataset": "acquire_dataset",
     "run_eda": "run_dataset_eda",
+    "py": "python_repl",
+    "python": "python_repl",
+    "python_repl": "python_repl",
 }
 
 
@@ -668,6 +671,13 @@ def dispatch_tool(name: str, args: Dict[str, Any]) -> str:
         return tool_acquire_dataset(**norm_args)
     elif norm_name == "run_dataset_eda":
         return tool_run_dataset_eda(**norm_args)
+    elif norm_name == "python_repl":
+        import json
+
+        from datamate.core.agent.tools.python_repl import run_python_code
+
+        result = run_python_code(**norm_args)
+        return json.dumps(result, indent=2)
     else:
         return f"Error: Unknown tool '{name}'."
 
