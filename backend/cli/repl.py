@@ -43,6 +43,8 @@ from backend.cli.onboarding import (
     theme_style,
 )
 
+from backend.cli.sql_tools import show_schema, run_query, parse_query_args
+
 console = Console()
 
 # =====================================================================
@@ -1106,6 +1108,8 @@ class DataMateCompleter(Completer):
     COMMANDS = {
         "/help": "Show all commands, tools, and shortcuts",
         "/open": "Print the first 40 lines of a file (/open <path>)",
+        "/schema": "Preview schema of a CSV/Parquet/Excel/SQLite file or database",
+        "/query": "Run read-only SQL (/query --db sqlite:///file.db \"SELECT ...\")",
         "/clear": "Clear console screen and reset session context",
         "/compact": "Compact conversation history to conserve tokens",
         "/context": "Show active context size and token statistics",
@@ -1218,8 +1222,8 @@ def show_welcome(auto_approve: bool, active_model: str):
     console.print()
     console.print("Welcome to DataMate. [bold]Your intelligent data assistant.[/bold]")
     console.print(
-        "Type [bold red]/help[/bold red] for commands, [bold red]/analyze <file.csv>[/bold red] "
-        "to run analysis, [bold red]/model[/bold red] to switch model."
+        "Type [bold red]/help[/bold red] for commands, [bold red]/schema[/bold red] for structure, "
+        "[bold red]/query[/bold red] for SQL execution."
     )
     console.print()
 
@@ -1232,6 +1236,8 @@ def show_help():
 
     table.add_row("/help", "Show this help cheatsheet")
     table.add_row("/open <path>", "Print the first 40 lines of a file")
+    table.add_row("/schema <file>", "Preview schema of a CSV/Parquet/Excel/SQLite file or database")
+    table.add_row("/query <sql>", "Read-only SQL (SELECT/WITH). e.g. /query sqlite:///data.db \"SELECT ...\"")
     table.add_row("/clear", "Clear screen and reset conversation history")
     table.add_row("/compact", "Compact conversation context to save tokens")
     table.add_row("/context", "Display active session context, branch, and token stats")
@@ -1338,6 +1344,16 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                 if cmd in ("/exit", "/quit"):
                     console.print("[dim]Session terminated. Goodbye![/dim]")
                     break
+                elif cmd == "/schema":
+                    if not arg:
+                        console.print("[yellow]Usage: /schema <file.csv|parquet|xlsx|sqlite-db>[/yellow]")
+                        continue
+                    show_schema(arg)
+                    continue
+                elif cmd == "/query":
+                    conn, sql = parse_query_args(arg)
+                    run_query(conn, sql)
+                    continue
                 elif cmd == "/help":
                     show_help()
                     continue
