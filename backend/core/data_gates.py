@@ -189,10 +189,15 @@ def validate_anomaly_evaluation(
             errors.append("LABEL_PROVENANCE_REQUIRED")
         else:
             labels = df[label_col]
-            if labels.isna().any() or not labels.isin([0, 1]).all():
+            if labels.isna().any() or not labels.isin([-1, 0, 1]).all():
                 errors.append("INVALID_ANOMALY_LABELS")
             else:
-                counts = labels.value_counts()
+                unique_labels = sorted(set(labels.unique()))
+                if set(unique_labels) == {-1, 1}:
+                    labels_for_count = labels.replace(-1, 0)
+                else:
+                    labels_for_count = labels
+                counts = labels_for_count.value_counts()
                 minority_count = int(counts.min()) if not counts.empty else 0
                 profile["class_counts"] = {str(int(key)): int(value) for key, value in counts.items()}
                 if len(counts) < 2:

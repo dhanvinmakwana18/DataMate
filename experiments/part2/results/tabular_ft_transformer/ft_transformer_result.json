@@ -1,0 +1,24 @@
+{
+  "status": "SUPPORTED",
+  "task": "tabular_deep",
+  "model_type": "ft_transformer",
+  "device": "cpu",
+  "test": {
+    "roc_auc": 0.8502057613168724,
+    "log_loss": 0.4636412904993615,
+    "accuracy": 0.7402597402597403,
+    "n_test": 231,
+    "best_val_loss": 0.4340781569480896
+  },
+  "validation": {
+    "roc_auc": 0.8213249516441006,
+    "log_loss": 0.49787221653780084,
+    "accuracy": 0.7555555555555555
+  },
+  "best_val_loss": 0.4340781569480896,
+  "resource_budget": {
+    "hidden": 32,
+    "epochs": 10,
+    "batch_size": 32
+  }
+}

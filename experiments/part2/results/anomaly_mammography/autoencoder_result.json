@@ -1,0 +1,70 @@
+{
+  "status": "SUPPORTED",
+  "task": "anomaly",
+  "device": "cpu",
+  "fit": {
+    "train_rmse": 0.11476217548907575,
+    "val_rmse": 0.11897139568633604,
+    "threshold": 0.10953181982040405,
+    "train_error_mean": 0.012148391455411911,
+    "train_error_std": 0.04869171231985092
+  },
+  "autoencoder": {
+    "roc_auc": 0.7438812077963742,
+    "pr_auc": 0.12530870125505555,
+    "threshold": 0.10953181982040405,
+    "tp": 9,
+    "fp": 34,
+    "tn": 3243,
+    "fn": 69,
+    "precision": 0.20930232558139536,
+    "recall": 0.11538461538461539,
+    "f1": 0.1487603305785124,
+    "fpr": 0.010375343301800427,
+    "fnr": 0.8846153846153846,
+    "score_calibrated": false,
+    "score_type": "reconstruction_mse"
+  },
+  "isolation_forest_baseline": {
+    "model": "isolation_forest",
+    "roc_auc": 0.8487848485559807,
+    "pr_auc": 0.15079915602254615,
+    "tp": 13,
+    "fp": 74,
+    "tn": 3203,
+    "fn": 65,
+    "f1": 0.15757575757575756,
+    "score_calibrated": false
+  },
+  "reliability_probes": {
+    "note": "UNCALIBRATED reconstruction scores \u2014 not anomaly probabilities",
+    "probes": {
+      "scale_1.5": {
+        "mean_score_normal": 0.01333318930119276,
+        "mean_score_shifted": 0.05613366886973381,
+        "score_increase": 0.042800478637218475,
+        "score_correlation": 0.9767019472551304
+      },
+      "scale_2.0": {
+        "mean_score_normal": 0.01333318930119276,
+        "mean_score_shifted": 0.1628284603357315,
+        "score_increase": 0.14949527382850647,
+        "score_correlation": 0.9399604919331768
+      },
+      "scale_3.0": {
+        "mean_score_normal": 0.01333318930119276,
+        "mean_score_shifted": 0.58651202917099,
+        "score_increase": 0.5731788277626038,
+        "score_correlation": 0.8761882546081773
+      }
+    }
+  },
+  "resource_budget": {
+    "hidden": 32,
+    "latent": 8,
+    "epochs": 10,
+    "batch_size": 64
+  },
+  "score_calibrated": false,
+  "score_type": "reconstruction_mse"
+}
