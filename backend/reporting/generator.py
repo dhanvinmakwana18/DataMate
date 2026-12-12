@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Optional, Union
 from reportlab.lib.pagesizes import letter
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, PageBreak
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, KeepTogether
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 from backend.reporting.models import ReportContext, ModelMetric, ChartData
@@ -14,7 +14,7 @@ class ExecutiveReportGenerator:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.styles = getSampleStyleSheet()
         self.title_style = ParagraphStyle('TitleStyle', parent=self.styles['Heading1'], fontSize=20, spaceAfter=20, textColor=colors.darkblue)
-        self.heading_style = ParagraphStyle('HeadingStyle', parent=self.styles['Heading2'], fontSize=14, spaceAfter=10, spaceBefore=15, textColor=colors.HexColor('#2c3e50'))
+        self.heading_style = ParagraphStyle('HeadingStyle', parent=self.styles['Heading2'], fontSize=14, spaceAfter=10, spaceBefore=15, textColor=colors.HexColor('#2c3e50'), keepWithNext=True)
         self.normal_style = ParagraphStyle('NormalStyle', parent=self.styles['Normal'], fontSize=10, spaceAfter=8, leading=14)
         self.bold_style = ParagraphStyle('BoldStyle', parent=self.styles['Normal'], fontSize=10, spaceAfter=8, leading=14, fontName='Helvetica-Bold')
         self.alert_style = ParagraphStyle('AlertStyle', parent=self.styles['Normal'], fontSize=10, spaceAfter=8, leading=14, textColor=colors.darkred)
@@ -121,8 +121,6 @@ class ExecutiveReportGenerator:
             leak_text = ", ".join(context.leakage_risks_checked) if context.leakage_risks_checked else "Standard train/test split utilized."
             elements.append(Paragraph(f"Checks performed: {leak_text}", self.normal_style))
             
-            elements.append(PageBreak())
-            
             # 8. Model Comparison
             elements.append(Paragraph("8. Model Comparison", self.heading_style))
             if context.models_tested:
@@ -181,24 +179,26 @@ class ExecutiveReportGenerator:
         elements.append(Paragraph(f"{sec_conc}. Conclusion", self.heading_style))
         elements.append(Paragraph(context.final_recommendation, self.normal_style))
         
-        elements.append(PageBreak())
-        
         # Shared: Technical Appendix & Visualizations
         elements.append(Paragraph(f"{sec_tech}. Technical Appendix & Visualizations", self.heading_style))
         if context.charts:
             for chart in context.charts:
                 if Path(chart.path).exists():
                     try:
-                        elements.append(Paragraph(f"<b>{chart.title}</b>", self.normal_style))
-                        elements.append(Image(chart.path, width=400, height=250))
-                        elements.append(Paragraph(f"<b>What does this mean?</b> {chart.what_it_means}", self.normal_style))
-                        elements.append(Paragraph(f"<b>Why does this matter to the business?</b> {chart.why_it_matters}", self.normal_style))
-                        elements.append(Spacer(1, 20))
+                        elements.append(KeepTogether([
+                            Paragraph(f"<b>{chart.title}</b>", self.normal_style),
+                            Image(chart.path, width=400, height=250),
+                            Paragraph(f"<b>What does this mean?</b> {chart.what_it_means}", self.normal_style),
+                            Paragraph(f"<b>Why does this matter to the business?</b> {chart.why_it_matters}", self.normal_style),
+                            Spacer(1, 16),
+                        ]))
                     except Exception:
                         pass
                 else:
-                    elements.append(Paragraph(f"<b>{chart.title}</b>", self.normal_style))
-                    elements.append(Paragraph(f"[Image not found at {chart.path}]", self.normal_style))
+                    elements.append(KeepTogether([
+                        Paragraph(f"<b>{chart.title}</b>", self.normal_style),
+                        Paragraph(f"[Image not found at {chart.path}]", self.normal_style),
+                    ]))
                     elements.append(Paragraph(f"<b>What does this mean?</b> {chart.what_it_means}", self.normal_style))
                     elements.append(Spacer(1, 20))
         else:

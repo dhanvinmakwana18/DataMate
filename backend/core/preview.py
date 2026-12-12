@@ -21,10 +21,11 @@ RANDOM_STATE = 42
 
 
 def find_time_column(df: pd.DataFrame) -> Optional[str]:
-    """Return the name of a datetime-like column, preferring real datetimes."""
-    for col in df.columns:
-        if pd.api.types.is_datetime64_any_dtype(df[col]):
-            return col
+    """Return the name of a datetime-like or year column, preferring real datetimes."""
+    from backend.agents.leakage_guard import find_time_column as _lg_find_time_column
+    found = _lg_find_time_column(df)
+    if found is not None:
+        return found
     for col in df.columns:
         if df[col].dtype == object:
             parsed = pd.to_datetime(df[col], errors="coerce")
@@ -34,10 +35,14 @@ def find_time_column(df: pd.DataFrame) -> Optional[str]:
 
 
 def detect_target(df: pd.DataFrame) -> Optional[str]:
-    """Mirror the pipeline's target heuristic: last column, if it looks like one."""
+    """Return an explicit canonical target column if unambiguously named, else None."""
     if df is None or len(df.columns) < 2:
         return None
-    return df.columns[-1]
+    canonical = {"target", "label", "y", "class", "outcome", "ground_truth"}
+    matches = [col for col in df.columns if str(col).lower() in canonical]
+    if len(matches) == 1:
+        return matches[0]
+    return None
 
 
 def sample_for_preview(
