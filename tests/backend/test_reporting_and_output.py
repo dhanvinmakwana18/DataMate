@@ -19,16 +19,30 @@ def create_mock_df():
     })
 
 def test_1_2_terminal_only_no_pdf(tmp_path):
-    # Terminal-only requests do not generate PDFs
+    # Explicit terminal-only requests do not generate PDFs (PDF is now the default).
     runner = CliRunner()
     dummy_file = tmp_path / "test_data.csv"
     dummy_file.write_text("a,b,target\n1,2,0\n3,4,1")
-    
+
     with patch('backend.orchestration.swarm.SwarmOrchestrator._generate_unified_report') as mock_report:
-        result = runner.invoke(app, ["analyze", str(dummy_file), "--goal", "Analyze target"])
+        result = runner.invoke(app, ["analyze", str(dummy_file), "--format", "terminal", "--goal", "Analyze target"])
         assert result.exit_code == 0
         mock_report.assert_not_called()
         assert "No PDF requested" not in result.stdout # Now we just don't print anything about PDF if terminal only
+
+def test_default_analysis_generates_pdf(tmp_path):
+    # With no --format override, analyze now produces the executive PDF by default.
+    runner = CliRunner()
+    dummy_file = tmp_path / "test_data.csv"
+    dummy_file.write_text("a,b,target\n1,2,0\n3,4,1")
+
+    with patch('backend.orchestration.swarm.SwarmOrchestrator._generate_unified_report') as mock_report:
+        mock_report.return_value = "test.pdf"
+        result = runner.invoke(app, ["analyze", str(dummy_file), "--goal", "Analyze target"])
+        assert result.exit_code == 0
+        mock_report.assert_called_once()
+        assert "Enterprise Report Saved To" in result.stdout
+
 
 def test_3_explicit_pdf_request(tmp_path):
     runner = CliRunner()
