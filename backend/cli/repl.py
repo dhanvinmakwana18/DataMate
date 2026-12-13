@@ -1461,7 +1461,7 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
 
     while True:
         try:
-            user_input = session.prompt("datamate ❯ ", bottom_toolbar=get_bottom_toolbar).strip()
+            user_input = session.prompt("DataMate ❯ ", bottom_toolbar=get_bottom_toolbar).strip()
 
             if not user_input:
                 continue
@@ -1484,7 +1484,8 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
 
                 # Unambiguous prefix expansion: /anal -> /analyze, /q -> /quit, etc.
                 resolved = _resolve_slash_prefix(cmd)
-                if resolved != cmd:
+                was_expanded = resolved != cmd
+                if was_expanded:
                     console.print(f"[dim]Expanding {cmd} → {resolved}[/dim]")
                     cmd = resolved
 
@@ -1493,6 +1494,8 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     break
                 elif cmd == "/schema":
                     if not arg:
+                        if was_expanded:
+                            continue
                         console.print("[yellow]Usage: /schema <file.csv|parquet|xlsx|sqlite-db>[/yellow]")
                         continue
                     show_schema(arg)
@@ -1506,6 +1509,8 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     continue
                 elif cmd == "/open":
                     if not arg:
+                        if was_expanded:
+                            continue
                         console.print("[yellow]Usage: /open <path>[/yellow]")
                         continue
                     out = tool_read_file(path=arg, start_line=1, limit=40)
@@ -1623,6 +1628,8 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     continue
                 elif cmd == "/analyze":
                     if not arg:
+                        if was_expanded:
+                            continue
                         console.print("[yellow]Usage: /analyze <file> [--target col] [more text = goal][/yellow]")
                         console.print("[dim]   /analyze data.csv What drives customer churn?   (free text after the file is the goal)[/dim]")
                         continue
