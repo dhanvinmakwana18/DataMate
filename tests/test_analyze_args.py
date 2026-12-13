@@ -1,0 +1,69 @@
+"""Regression tests for /analyze argument parsing and safe CLI invocation."""
+
+import subprocess
+
+from backend.cli.repl import _parse_analyze_args, _run_datamate
+
+
+USER_COMMAND = (
+    r'"C:\Users\TONY\Downloads\owid_energy.csv" goal Inspect `owid_energy.csv` '
+    r'(`country`, `year` 1700–2025, `iso_code`, `population`, `gdp`, and 125 '
+    r'energy/electricity columns): separate `iso_code` countries from regional '
+    r'aggregates, check missingness across key energy/carbon-intensity/GDP columns, '
+    r'summarize major long-term energy mix and carbon-intensity trends with clean '
+    r'stats and tables, and propose a leakage-free chronological validation & modeling plan.'
+)
+
+
+def test_exact_owid_command_parses_one_file_and_full_goal():
+    files, flags, goal = _parse_analyze_args(USER_COMMAND)
+    assert files == [r"C:\Users\TONY\Downloads\owid_energy.csv"]
+    assert flags == []
+    assert goal.startswith("Inspect `owid_energy.csv`")
+    assert not goal.startswith("goal ")
+    assert "chronological validation & modeling plan" in goal
+
+
+def test_explicit_goal_option():
+    files, flags, goal = _parse_analyze_args('data.csv --goal "What drives churn?"')
+    assert files == ["data.csv"]
+    assert flags == []
+    assert goal == "What drives churn?"
+
+
+def test_multiple_files_and_value_flag():
+    files, flags, goal = _parse_analyze_args("a.csv b.csv --target churn_col Train a model please")
+    assert files == ["a.csv", "b.csv"]
+    assert flags == ["--target", "churn_col"]
+    assert goal == "Train a model please"
+
+
+def test_source_flags_are_preserved():
+    files, flags, goal = _parse_analyze_args(
+        "--source kaggle --dataset arashnic/hr-analytics-job-change-of-datamates"
+    )
+    assert files == []
+    assert flags == [
+        "--source", "kaggle",
+        "--dataset", "arashnic/hr-analytics-job-change-of-datamates",
+    ]
+    assert goal == ""
+
+
+def test_run_datamate_never_uses_a_shell(monkeypatch):
+    calls = []
+
+    def fake_which(name):
+        return "datamate"
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr("shutil.which", fake_which)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    goal = "Inspect energy mix & carbon intensity"
+    _run_datamate(["analyze", "data.csv", "--goal", goal])
+
+    assert calls == [(["datamate", "analyze", "data.csv", "--goal", goal], {})]
+    assert calls[0][1].get("shell") is not True
