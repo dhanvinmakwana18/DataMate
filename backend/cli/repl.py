@@ -1378,6 +1378,34 @@ def show_help():
     ))
     console.print()
 
+
+# Every slash command the REPL dispatches. Used for unambiguous prefix expansion
+# (e.g. /anal -> /analyze, /q -> /quit) so you rarely have to type the full name.
+_SLASH_COMMANDS: List[str] = [
+    "/exit", "/quit",
+    "/schema", "/query", "/help", "/open",
+    "/clear", "/compact", "/context", "/model", "/theme",
+    "/setup", "/doctor", "/init", "/diff", "/undo",
+    "/approve", "/auto-approve",
+    "/cost", "/stats",
+    "/review", "/architect", "/analyze", "/agents", "/memory",
+]
+
+
+def _resolve_slash_prefix(cmd: str) -> str:
+    """Resolve an unambiguous slash-command prefix to its full command.
+
+    `/anal` -> `/analyze`. Returns `cmd` unchanged when it is already exact,
+    ambiguous (matches more than one command), or matches nothing.
+    """
+    if not cmd.startswith("/"):
+        return cmd
+    matches = [c for c in _SLASH_COMMANDS if c.startswith(cmd)]
+    if len(matches) == 1:
+        return matches[0]
+    return cmd
+
+
 # =====================================================================
 # 9. INTERACTIVE REPL & DIRECT PROMPT EXECUTION
 # =====================================================================
@@ -1453,6 +1481,12 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                 parts = user_input.split(" ", 1)
                 cmd = parts[0].lower()
                 arg = parts[1].strip() if len(parts) > 1 else ""
+
+                # Unambiguous prefix expansion: /anal -> /analyze, /q -> /quit, etc.
+                resolved = _resolve_slash_prefix(cmd)
+                if resolved != cmd:
+                    console.print(f"[dim]Expanding {cmd} → {resolved}[/dim]")
+                    cmd = resolved
 
                 if cmd in ("/exit", "/quit"):
                     console.print("[dim]Session terminated. Goodbye![/dim]")
@@ -1614,8 +1648,8 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
             agent.execute_prompt(user_input)
 
         except (KeyboardInterrupt, EOFError):
-            console.print("\n[dim]Session interrupted. Type /exit to quit.[/dim]")
-            continue
+            console.print("\n[dim]Session ended. Goodbye![/dim]")
+            break
 
 
 # =====================================================================

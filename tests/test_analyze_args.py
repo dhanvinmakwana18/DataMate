@@ -2,7 +2,7 @@
 
 import subprocess
 
-from backend.cli.repl import _parse_analyze_args, _run_datamate
+from backend.cli.repl import _parse_analyze_args, _run_datamate, _resolve_slash_prefix
 
 
 USER_COMMAND = (
@@ -67,3 +67,20 @@ def test_run_datamate_never_uses_a_shell(monkeypatch):
 
     assert calls == [(["datamate", "analyze", "data.csv", "--goal", goal], {})]
     assert calls[0][1].get("shell") is not True
+
+
+def test_slash_prefix_expands_unambiguously():
+    """Typing /anal Enter should expand to /analyze; ambiguous prefixes stay as-is."""
+    assert _resolve_slash_prefix("/anal") == "/analyze"
+    assert _resolve_slash_prefix("/analyze") == "/analyze"
+    assert _resolve_slash_prefix("/schema") == "/schema"
+    assert _resolve_slash_prefix("/sc") == "/schema"
+    assert _resolve_slash_prefix("/que") == "/query"
+    # Ambiguous prefixes must NOT be guessed.
+    assert _resolve_slash_prefix("/q") == "/q"      # quit + query
+    assert _resolve_slash_prefix("/qu") == "/qu"    # quit + query
+    assert _resolve_slash_prefix("/a") == "/a"      # analyze + approve + auto-approve + architect + agents
+    assert _resolve_slash_prefix("/c") == "/c"      # clear + compact + context + cost
+    # Non-commands pass through unchanged.
+    assert _resolve_slash_prefix("/nothere") == "/nothere"
+    assert _resolve_slash_prefix("analyze") == "analyze"
