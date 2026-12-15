@@ -172,6 +172,14 @@ def test_issue_contract_and_determinism(generated):
         "blank_column",
         "leading_or_trailing_whitespace",
         "inconsistent_casing",
+        "mixed_date_format",
+        "number_stored_as_text",
+        "wrong_length_id",
+        "negative_quantity",
+        "future_date",
+        "percentage_above_100",
+        "iqr_outlier",
+        "arithmetic_mismatch",
     }
 
 

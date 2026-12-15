@@ -32,6 +32,9 @@ REQUIRED_PROBLEM_TYPES = frozenset(
         "leading_whitespace",
         "city_spacing_variant",
         "negative_quantity",
+        "future_date",
+        "percentage_above_100",
+        "iqr_outlier",
         "total_mismatch",
     }
 )
@@ -143,6 +146,13 @@ def _sales(rng: random.Random) -> _Dataset:
         sale_id="S0006", customer_id="C0006", order_date="30/12/2026",
         quantity=1, unit_price_rupee=999, total_rupee=999,
     )
+    row = data.add_row(
+        sale_id="S0007", customer_id="C0007", order_date="15/01/2999",
+        quantity=1, unit_price_rupee=100, total_rupee=100,
+    )
+    data.add_problem(
+        row, "order_date", "future_date", observed="15/01/2999", expected="date <= reference date",
+    )
     return data
 
 
@@ -229,15 +239,19 @@ def _customers() -> _Dataset:
 def _inventory(rng: random.Random) -> _Dataset:
     data = _Dataset(
         "inventory.csv",
-        ("sku", "product_name", "warehouse_city", "quantity_on_hand", "reorder_level"),
+        (
+            "sku", "product_name", "warehouse_city", "quantity_on_hand",
+            "reorder_level", "stock_accuracy_percentage",
+        ),
     )
     data.add_row(
         sku="SKU001", product_name="Widget A", warehouse_city="Mumbai",
         quantity_on_hand=rng.randrange(15, 31), reorder_level=5,
+        stock_accuracy_percentage=98,
     )
     row = data.add_row(
         sku="SKU002", product_name="Widget B", warehouse_city="mumbai",
-        quantity_on_hand=-3, reorder_level=5,
+        quantity_on_hand=-3, reorder_level=5, stock_accuracy_percentage=97,
     )
     data.add_problem(
         row, "warehouse_city", "city_case_variant", observed="mumbai", expected="Mumbai",
@@ -247,7 +261,7 @@ def _inventory(rng: random.Random) -> _Dataset:
     )
     row = data.add_row(
         sku="SKU003", product_name="Widget C ", warehouse_city="Delhi",
-        quantity_on_hand=10, reorder_level=2,
+        quantity_on_hand=10, reorder_level=2, stock_accuracy_percentage=99,
     )
     data.add_problem(
         row, "product_name", "trailing_whitespace", observed="Widget C ", expected="Widget C",
@@ -255,14 +269,25 @@ def _inventory(rng: random.Random) -> _Dataset:
     data.add_blank_row()
     row = data.add_row(
         sku="SKU004", product_name="Widget D", warehouse_city="Bombay",
-        quantity_on_hand=8, reorder_level=2,
+        quantity_on_hand=8, reorder_level=2, stock_accuracy_percentage=96,
     )
     data.add_problem(
         row, "warehouse_city", "city_spelling_variant", observed="Bombay", expected="Mumbai",
     )
     data.add_row(
         sku="SKU005", product_name="Widget E", warehouse_city="Bengaluru",
-        quantity_on_hand=0, reorder_level=5,
+        quantity_on_hand=0, reorder_level=5, stock_accuracy_percentage=100,
+    )
+    row = data.add_row(
+        sku="SKU006", product_name="Widget F", warehouse_city="Mumbai",
+        quantity_on_hand=1000, reorder_level=5, stock_accuracy_percentage=125,
+    )
+    data.add_problem(
+        row, "quantity_on_hand", "iqr_outlier", observed=1000, expected="within 1.5*IQR bounds",
+    )
+    data.add_problem(
+        row, "stock_accuracy_percentage", "percentage_above_100",
+        observed=125, expected="percentage <= 100",
     )
     return data
 

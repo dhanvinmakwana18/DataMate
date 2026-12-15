@@ -12,7 +12,7 @@ except Exception:
     pass
 import typer
 import typer.core
-from .commands import auth, analyze, review, build, evolve, memory, chunk, architect, chat
+from .commands import auth, analyze, review, build, evolve, memory, chunk, architect, chat, check
 from backend.core.logging.config import configure_logging
 from .utils.console import console
 import logging
@@ -22,7 +22,7 @@ configure_logging("datamate-cli", environment="development", console_level=loggi
 
 
 KNOWN_COMMANDS = {
-    "chat", "analyze", "review", "build", "evolve", "architect",
+    "chat", "analyze", "check", "review", "build", "evolve", "architect",
     "login", "logout", "status", "doctor", "init", "diff", "undo",
     "auth", "memory", "chunk"
 }
@@ -114,6 +114,7 @@ def create_app() -> DataMateApp:
     # For better UX, we'll expose commands directly at the top level
     app.command(name="chat", help=chat.chat.__doc__)(chat.chat)
     app.command(name="analyze", help=analyze.analyze.__doc__)(analyze.analyze)
+    app.command(name="check", help=check.check.__doc__)(check.check)
     app.command(name="review", help=review.review.__doc__)(review.review)
     app.command(name="build", help=build.build.__doc__)(build.build)
     app.command(name="evolve", help=evolve.evolve.__doc__)(evolve.evolve)

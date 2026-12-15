@@ -44,6 +44,7 @@ from backend.cli.onboarding import (
 )
 
 from backend.cli.sql_tools import show_schema, run_query, parse_query_args
+from backend.cli.file_safety import FileSafetyError, validate_workspace_file
 
 console = Console()
 
@@ -1108,6 +1109,7 @@ class DataMateCompleter(Completer):
     COMMANDS = {
         "/help": "Show all commands, tools, and shortcuts",
         "/open": "Print the first 40 lines of a file (/open <path>)",
+        "/check": "Check spreadsheet quality and optionally fix a copy (/check <file>)",
         "/schema": "Preview schema of a CSV/Parquet/Excel/SQLite file or database",
         "/query": "Run read-only SQL (/query --db sqlite:///file.db \"SELECT ...\")",
         "/clear": "Clear console screen and reset session context",
@@ -1232,6 +1234,7 @@ def show_help():
 
     table.add_row("/help", "Show this help cheatsheet")
     table.add_row("/open <path>", "Print the first 40 lines of a file")
+    table.add_row("/check <file>", "Check spreadsheet quality and optionally fix a copy")
     table.add_row("/schema <file>", "Preview schema of a CSV/Parquet/Excel/SQLite file or database")
     table.add_row("/query <sql>", "Read-only SQL (SELECT/WITH). e.g. /query sqlite:///data.db \"SELECT ...\"")
     table.add_row("/clear", "Clear screen and reset conversation history")
@@ -1357,11 +1360,23 @@ def interactive_mode(auto_approve: bool = False, model: Optional[str] = None):
                     if not arg:
                         console.print("[yellow]Usage: /open <path>[/yellow]")
                         continue
-                    out = tool_read_file(path=arg, start_line=1, limit=40)
+                    try:
+                        safe_path = validate_workspace_file(arg)
+                    except FileSafetyError as exc:
+                        console.print(f"[red]Error: {exc}[/red]")
+                        continue
+                    out = tool_read_file(path=str(safe_path), start_line=1, limit=40)
                     if out.startswith("Error"):
                         console.print(f"[red]{out}[/red]")
                     else:
                         console.print(Panel(Text(out), title=f"[dim]{arg} (first 40 lines)[/dim]", border_style="dim"))
+                    continue
+                elif cmd == "/check":
+                    if not arg:
+                        console.print("[yellow]Usage: /check <file>[/yellow]")
+                        continue
+                    from backend.cli.commands.check import check as check_file
+                    check_file(arg)
                     continue
                 elif cmd == "/clear":
                     console.clear()

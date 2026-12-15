@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "reviewer": "agent raw-value review; no external human gold annotation",
+  "near_duplicate_policy": "Every enumerated one-edit candidate in these sources was reviewed and labeled as distinct text, not a same-entity duplicate. Case/space groups and documented city aliases are labeled independently from raw values. Broader semantic equivalence is outside this evaluation's scope.",
+  "candidate_sets": {
+    "data.csv": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "python_programs.csv": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "Global_Space_Exploration_Dataset.csv": {
+      "count": 67,
+      "sha256": "b83a3ddeb299fa8eb70a73f1a8640c5c03c1c6694f7c1e39cb7e8b8624c8eb6e"
+    },
+    "Military Spending.csv": {
+      "count": 1,
+      "sha256": "7644ef09f1a1a34701bc5009df4d31d8171bfcfa44d0c0e0f58b11f074795aaf"
+    },
+    "DataGovernanceQuality.csv": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "protein-secondary-structure.train": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "protein-secondary-structure.test": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "Product-Sales-Region.xlsx": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "Financial Sample.xlsx": {
+      "count": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  },
+  "ambiguous": [
+    {
+      "source": "Product-Sales-Region.xlsx",
+      "detector": "missing_value",
+      "column": "Promotion",
+      "fact_count": 370,
+      "reason": "Blank may mean no promotion rather than missing information; excluded from scoring."
+    }
+  ],
+  "valid_repetitions": [
+    {
+      "sources": [
+        "protein-secondary-structure.train",
+        "protein-secondary-structure.test"
+      ],
+      "reason": "Repeated residue/structure pairs are valid categorical sequence observations. They are scored as structural duplicate patterns, not as rows to delete."
+    }
+  ]
+}
