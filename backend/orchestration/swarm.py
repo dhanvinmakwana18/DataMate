@@ -6,6 +6,61 @@ import concurrent.futures
 import pandas as pd
 
 
+def _missingness_chart(quality_results: Dict[str, Any], artifacts_dir: Path):
+    """Build a real missing-value chart from quality results, or return None."""
+    issues = quality_results.get("issues_detected", {}) if isinstance(quality_results, dict) else {}
+    raw_missing = issues.get("missing_values", {})
+    if not isinstance(raw_missing, dict):
+        return None
+
+    pairs = []
+    for column, count in raw_missing.items():
+        try:
+            value = float(count)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            pairs.append((str(column), value))
+    if not pairs:
+        return None
+
+    pairs.sort(key=lambda item: item[1], reverse=True)
+    top = pairs[:12]
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    labels = [name if len(name) <= 38 else name[:35] + "..." for name, _ in top]
+    values = [count for _, count in top]
+    labels.reverse()
+    values.reverse()
+
+    fig_height = max(3.5, 1.8 + 0.36 * len(top))
+    fig, ax = plt.subplots(figsize=(8.5, fig_height))
+    ax.barh(labels, values, color="#E8483F")
+    ax.set_title("Top Columns by Missing-Value Count")
+    ax.set_xlabel("Missing values in the analyzed sample")
+    ax.tick_params(axis="y", labelsize=8)
+    ax.grid(axis="x", alpha=0.25)
+    fig.tight_layout()
+
+    artifacts_dir = Path(artifacts_dir)
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    path = artifacts_dir / f"missingness_{time.time_ns()}.png"
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    from backend.reporting.models import ChartData
+
+    return ChartData(
+        title="Missing Values by Column",
+        path=str(path),
+        what_it_means=f"Ranks the top {len(top)} columns by observed missing-value count in the analyzed sample.",
+        why_it_matters="Identifies which fields require cleaning or caution before modeling and interpretation.",
+    )
+
+
 class SwarmOrchestrator:
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
@@ -48,15 +103,11 @@ class SwarmOrchestrator:
         start_time = time.time()
         import concurrent.futures
         
-        # Output format resolution
+        # Output format resolution: default to generating the PDF report — the
+        # Executive Report is the primary deliverable. Use format_output="terminal"
+        # (or --format terminal) to skip PDF generation.
         if not format_output:
-            format_output = "terminal"
-            if goal:
-                goal_lower = goal.lower()
-                if "pdf" in goal_lower:
-                    format_output = "pdf"
-                elif "csv" in goal_lower and "export" in goal_lower:
-                    format_output = "csv"
+            format_output = "pdf"
         
         # ---------------------------------------------------------
         # PHASE 1: Data Ingestion & Intent Routing
@@ -226,10 +277,16 @@ class SwarmOrchestrator:
         if is_descriptive:
             self._log("[Orchestrator] ⏩ Bypassing external BI and Visualizations for simple descriptive request.")
             bi_results = {
-                "insights": bi_insights if is_descriptive else ["Predictive ML training completed."],
+                "insights": bi_insights,
                 "roi_projection": "Not applicable for descriptive analysis.",
                 "recommendations": ["Review the core data directly."],
                 "final_conclusion": "Descriptive analysis complete.",
+                "business_problem": goal or "Explore the supplied dataset and summarize observed patterns.",
+                "business_interpretation": "Descriptive findings summarize the supplied data; no predictive model is claimed.",
+                "deployment_readiness": "Not applicable (descriptive analysis)",
+                "recommendation": "Descriptive analysis complete.",
+                "risks": ["Interpretation is limited to the supplied data and selected analysis scope."],
+                "target_column": desc_results.get("target_column"),
                 "top_records": desc_results.get("top_records"),
                 "display_cols": desc_results.get("display_cols")
             }
@@ -356,12 +413,19 @@ fe_results, me_results, stat_results, viz_results, bi_results, ds_name, df_clean
                         why_it_matters=bi.get(f"{title}_business", "Identifies baseline characteristics needed for operational planning.")
                     ))
 
+        # Descriptive runs intentionally bypass the visualization agent. Preserve
+        # their real missing-value findings as an appendix chart when available.
+        if not charts:
+            missing_chart = _missingness_chart(quality, self.artifacts_dir)
+            if missing_chart is not None:
+                charts.append(missing_chart)
+
         context = ReportContext(
             dataset_name=ds_name,
             file_paths=[ds_name + ".csv"],
             integration_strategy="Single file analyzed.",
             task_type=me.get('task_type', 'Classification'),
-            target_column=me.get('target', 'Unknown'),
+            target_column=bi.get('target_column') or me.get('target', 'Unknown'),
             num_rows=rows,
             num_columns=cols,
             dq_score=dq,

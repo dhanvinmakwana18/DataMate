@@ -18,7 +18,12 @@ def normalize_tabular_features(X, numeric_cols=None, categorical_cols=None):
         values[np.isinf(values)] = np.nan
         return values
 
-    frame = X.copy()
+    if numeric_cols is not None or categorical_cols is not None:
+        allowed = set(numeric_cols or []) | set(categorical_cols or [])
+        expected = [c for c in X.columns if c in allowed]
+        frame = X[expected].copy()
+    else:
+        frame = X.copy()
     for column in numeric_cols or []:
         if column in frame:
             frame[column] = pd.to_numeric(frame[column], errors="coerce").replace([np.inf, -np.inf], np.nan)
