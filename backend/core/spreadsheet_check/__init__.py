@@ -22,6 +22,7 @@ from .fixing import Change, FixResult, apply_fixes, run_fixes, undo_fixes
 from .models import CSVTable, Issue, load_csv
 from .reporting import generate_markdown_report, write_markdown_report
 from .scoring import SEVERITY_WEIGHTS, compute_quality_score
+from .streaming import Chunk, ChunkedTable, ScanPlan, ScanResult
 
 __all__ = [
     "CSVTable",
@@ -54,4 +55,8 @@ __all__ = [
     "apply_fixes",
     "run_fixes",
     "undo_fixes",
+    "Chunk",
+    "ChunkedTable",
+    "ScanPlan",
+    "ScanResult",
 ]
