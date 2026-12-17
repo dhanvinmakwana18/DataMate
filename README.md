@@ -1,18 +1,19 @@
 <div align="center">
-  <img src="docs/assets/datamate-report-cover.png" alt="DataMate executive report cover" width="720" />
+  <img src="docs/assets/datamate-logo.png" alt="DataMate logo" width="560" />
 
   # DataMate
 
-  **Your CSV has a story. Ask for it.**
+  **CLI Data Intelligence**
+
+  Your CSV has a story. Ask for it.
 
   Turn a spreadsheet and a plain-English question into a polished analysis report.
 
-  [Start in 60 seconds](#start-in-60-seconds) · [See the output](#see-what-you-get) · [Report an issue](https://github.com/dhanvinmakwana18/DataMate/issues)
+  [Start in 60 seconds](#start-in-60-seconds) · [Report an issue](https://github.com/dhanvinmakwana18/DataMate/issues)
 
   [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
   ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)
   [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/dhanvinmakwana18/DataMate/pulls)
-  [![GitHub stars](https://img.shields.io/github/stars/dhanvinmakwana18/DataMate?style=social)](https://github.com/dhanvinmakwana18/DataMate/stargazers)
 </div>
 
 ---
@@ -32,23 +33,6 @@ You could open a notebook, inspect columns, write pandas, tune charts, and forma
 | **1. See the shape** | `/schema energy.csv` | Columns, types, nulls, unique counts, and sample values |
 | **2. Ask the question** | `/analyze energy.csv How did the energy mix change?` | Analysis with your full goal preserved |
 | **3. Share the answer** | `~/DataMate/reports/` | A professional PDF with KPIs, findings, and visuals |
-
-## See what you get
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/datamate-report-cover.png" alt="DataMate executive report cover with KPI band" width="420" /><br />
-      <strong>A cover people will actually read</strong><br />
-      Dataset, quality score, row count, and task type — immediately visible.
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/datamate-report-visuals.png" alt="DataMate report visual appendix with missing-value chart" width="420" /><br />
-      <strong>Evidence, not decoration</strong><br />
-      Real charts from the analysis, with “what this shows” and “why it matters.”
-    </td>
-  </tr>
-</table>
 
 ## Made for the questions people actually ask
 
