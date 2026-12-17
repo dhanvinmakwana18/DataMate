@@ -84,3 +84,39 @@ def test_slash_prefix_expands_unambiguously():
     # Non-commands pass through unchanged.
     assert _resolve_slash_prefix("/nothere") == "/nothere"
     assert _resolve_slash_prefix("analyze") == "analyze"
+
+
+def _run_repl_with_inputs(monkeypatch, inputs):
+    import backend.cli.repl as repl
+
+    answers = iter(inputs)
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def prompt(self, *args, **kwargs):
+            return next(answers)
+
+    monkeypatch.setattr(repl, "PromptSession", FakeSession)
+    monkeypatch.setattr(repl, "load_state", lambda: {
+        "onboarded": True,
+        "theme": "obsidian",
+        "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    })
+    monkeypatch.setattr(repl, "show_welcome", lambda: None)
+    monkeypatch.setattr(repl, "_run_datamate", lambda args: None)
+    repl.interactive_mode()
+
+
+def test_expanded_analyze_without_args_reprompts_without_usage(monkeypatch, capsys):
+    _run_repl_with_inputs(monkeypatch, ["/an", "/exit"])
+    output = capsys.readouterr().out
+    assert "Expanding /an → /analyze" in output
+    assert "Usage: /analyze" not in output
+
+
+def test_direct_analyze_without_args_still_shows_usage(monkeypatch, capsys):
+    _run_repl_with_inputs(monkeypatch, ["/analyze", "/exit"])
+    output = capsys.readouterr().out
+    assert "Usage: /analyze" in output
