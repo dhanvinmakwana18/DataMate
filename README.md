@@ -1,98 +1,125 @@
+<div align="center">
+
 # DataMate
 
-**DataMate** is a local-first, agent-based data science platform. It orchestrates specialized agents across a complete data science pipeline: **Ingest → Validate → Clean → Feature Engineer → Train → Evaluate → Report**. Syntera (RAG) is an optional supporting component, not the product.
+**Ask a question about your data. Get a report worth sharing.**
 
----
+Local-first analysis for people who want answers, not plumbing.
 
-## What DataMate Does
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)
 
-DataMate helps teams explore, clean, analyze, and model tabular data through an autonomous multi-agent pipeline. It runs locally on your machine, keeping your data private and under your control.
+</div>
 
-## Quick Start
+## Why you'll like it
 
-### Install
+You have a CSV and a question. DataMate turns that into a readable analysis and a polished PDF — no notebook setup, no dashboard build, no report-formatting marathon.
+
+| You want to… | DataMate helps you… |
+| --- | --- |
+| Understand a new file | Preview its columns, types, nulls, and sample values |
+| Ask a real question | Write it in plain English, including the messy punctuation |
+| Check a database | Run read-only SQL and see the result as a clean table |
+| Share the answer | Export a professional PDF with the findings and charts |
+| Stay in control | Keep your files local and use your own provider/key for AI features |
+
+## Save time
+
+**From question to report in one command.** No boilerplate notebook, no chart styling, no PDF layout work.
+
+```text
+DataMate ❯ /analyze energy.csv How did the energy mix change over time?
+```
+
+DataMate resolves the dataset, preserves your full question, runs the analysis, and saves the report to `~/DataMate/reports/`.
+
+## Save cost
+
+- **Open source** — no DataMate subscription.
+- **Local analysis** — descriptive work runs on your machine.
+- **Your provider, your choice** — model-backed features use the provider and key you configure; there is no separate DataMate AI bill.
+- **No unnecessary AI** — descriptive questions do not force predictive model training.
+
+## Your first minute
+
+Requires Python 3.9+.
 
 ```bash
 pip install -r requirements.txt
 pip install -e .
+datamate
 ```
 
-### Run
+Then try:
 
-```bash
-datamate --help
-syntera --help
+```text
+DataMate ❯ /schema energy.csv
+DataMate ❯ /analyze energy.csv What changed over time?
 ```
 
-### Run Tests
+Want SQL instead?
 
-```bash
-pytest tests/ -v
+```text
+DataMate ❯ /query --db sqlite:///sales.db "SELECT region, COUNT(*) AS orders FROM your_table GROUP BY region"
 ```
 
----
+Queries are read-only: `SELECT` and `WITH` statements are allowed; mutations are refused.
 
-## What's Inside
+## Tiny details that feel good
 
-- **Data ingestion & validation** — load and validate CSV and other tabular data
-- **Exploratory data analysis** — profiling, statistics, and visualizations
-- **Machine learning** — baseline model training and evaluation
-- **Reporting** — generate reports and visualizations from your analysis
-- **Sandboxed execution** — isolated code execution for safety
-- **Agent orchestration** — multi-agent workflow coordination
+- **`/an` + Enter** expands to `/analyze` when the prefix is unambiguous.
+- **`?`** opens the command guide.
+- **Ctrl+C** exits cleanly.
+- **Your goal stays intact** — spaces, quotes, backticks, and `&` are not mistaken for extra files or shell commands.
+- **Reports don't invent numbers** — the PDF renders analysis outputs; the report generator does not add metrics.
 
----
+## Why not just use a notebook or a BI suite?
 
-## Key Commands
+Use a notebook when you want to build a custom workflow. Use a BI suite when you need shared dashboards and ongoing reporting.
 
-| Command | Description |
-|---------|-------------|
-| `datamate --help` | Show CLI help |
-| `syntera --help` | Alternative CLI entry point |
-| `pytest tests/ -v` | Run the test suite |
-| `streamlit run ds_frontend.py` | Launch Streamlit frontend |
-| `datamate` | Launch interactive CLI |
+**Use DataMate when you want a fast first answer from a file, without turning that question into a project.**
 
----
+## Who it's for
 
-## Dependencies
+Analysts, students, founders, and teams with tabular data who need to inspect, understand, query, and share findings quickly.
 
-### Core
-- Python >= 3.9
-- typer, rich, pandas, scikit-learn, xgboost
-- reportlab, pydantic, pytest, requests, prompt-toolkit
+DataMate is under active development. It is useful today, but it is not a full BI platform or a replacement for every data workflow.
 
-### Additional
-- fastapi, uvicorn, python-dotenv, httpx, numpy
-- lightgbm, kagglehub, matplotlib, seaborn, streamlit, plotly
+## Commands worth knowing
 
----
+| Command | What it does |
+| --- | --- |
+| `/schema <file>` | Preview a CSV, Parquet, Excel, or SQLite schema |
+| `/analyze <file> <goal>` | Analyze data and create the executive PDF |
+| `/query --db <connection> "SELECT …"` | Run read-only SQL |
+| `/help` or `?` | Show all commands |
+| `/model` | Switch the configured model |
+| `/doctor` | Check environment and dependencies |
 
-## Environment Configuration
+## Privacy in one sentence
 
-Create a `.env` file from the example:
+Your data files stay on your machine; when AI features are used, inference goes to your configured provider with your key. Keep secrets in `.env` — never commit them.
 
-```bash
-cp .env.example .env
-```
+## Contributing
 
-Then edit `.env` to add your configuration:
+Issues and focused pull requests are welcome. Please run the relevant tests before submitting changes.
 
-```ini
-NVIDIA_API_KEY=your_nvidia_api_key_here
-```
-
-**Note:** `.env` is gitignored. Do not commit real API keys.
-
----
+If DataMate saves you an afternoon, a ⭐ helps someone else find it.
 
 ## License
 
-MIT License. See LICENSE file for details.
+[MIT](LICENSE)
 
----
+<details>
+<summary><strong>Verification</strong></summary>
 
-## Contact
+### Test evidence
 
-- Author: Syntera Team
-- Email: admin@makwanaindustries.com
+| Claim | Evidence |
+| --- | --- |
+| CLI, parser, SQL, premium PDF, missingness chart, and report-generator tests pass | `python -m pytest tests/test_cli_repl.py tests/test_sql_tools.py tests/test_analyze_args.py tests/backend/test_premium_pdf.py tests/backend/test_missingness_chart.py tests/backend/test_report_generator.py -q` → `53 passed, 1 warning in 6.21s` |
+| Exact OWID analysis completed without fake-file warnings or shell errors | `python C:\Users\TONY\AppData\Local\Temp\opencode\run_owid_pipeline.py` → `CLI RETURN CODE: 0`; output included `Datasets ready for analysis: 1 file(s) resolved.` and `Enterprise Report Saved To: C:\Users\TONY\DataMate\reports\owid_energy_9agent_swarm_report_1797177313.pdf` |
+| Generated PDF opens and has a cover, content, and visual appendix | PyMuPDF inspection of `owid_energy_9agent_swarm_report_1797177313.pdf` → `PAGES: 3`; metadata included `title: Executive Analytics Report — owid_energy` and `author: DataMate` |
+| Fresh-install quick start | **Unverified** in a clean virtual environment during this session; install commands are retained from the previous README. |
+
+</details>
